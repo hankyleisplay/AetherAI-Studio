@@ -8,6 +8,7 @@ import { PersonaModal } from './components/PersonaModal';
 import { WorkspaceDrawer } from './components/WorkspaceDrawer';
 import { SwarmModal } from './components/SwarmModal';
 import { InteractiveTerminal } from './components/InteractiveTerminal';
+import { WorkspaceOverview } from './components/WorkspaceOverview';
 import { ProjectModal } from './components/ProjectModal';
 import { PinLockModal } from './components/PinLockModal';
 import { MediaStudioModal } from './components/MediaStudioModal';
@@ -111,7 +112,59 @@ export const App: React.FC = () => {
   const [projects, setProjects] = useState<any[]>([]);
   const [activeProject, setActiveProject] = useState<string | null>(null);
   const [isTerminalOpen, setIsTerminalOpen] = useState<boolean>(false);
+  const [terminalTab, setTerminalTab] = useState<'shell' | 'ollama'>('shell');
+  const [pendingTerminalCommand, setPendingTerminalCommand] = useState<{ id: number; command: string; shell?: string } | null>(null);
+  const [isOverviewOpen, setIsOverviewOpen] = useState<boolean>(false);
   const [isNewProjectModalOpen, setIsNewProjectModalOpen] = useState<boolean>(false);
+  const [enableThinking, setEnableThinking] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('aether_enable_thinking') === 'true';
+    } catch {
+      return false;
+    }
+  });
+
+  const handleToggleThinking = () => {
+    setEnableThinking(prev => {
+      const next = !prev;
+      try {
+        localStorage.setItem('aether_enable_thinking', String(next));
+      } catch {}
+      return next;
+    });
+  };
+
+  const openTerminalTab = (tab: 'shell' | 'ollama' = 'shell') => {
+    setTerminalTab(tab);
+    setIsTerminalOpen(true);
+  };
+
+  useEffect(() => {
+    const onRunInTerminal = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ command?: string; shell?: string }>).detail;
+      const command = detail?.command?.trim();
+      if (!command) return;
+      setTerminalTab('shell');
+      setIsTerminalOpen(true);
+      setPendingTerminalCommand({
+        id: Date.now() + Math.random(),
+        command,
+        shell: detail?.shell
+      });
+    };
+    window.addEventListener('aether:run-terminal', onRunInTerminal);
+    return () => window.removeEventListener('aether:run-terminal', onRunInTerminal);
+  }, []);
+
+  const handleToggleMode = (m: 'chat' | 'code') => {
+    setMode(m);
+    if (m === 'chat') {
+      setIsTerminalOpen(false);
+    }
+    try {
+      localStorage.setItem('aether_mode', m);
+    } catch {}
+  };
 
   const fetchProjects = async () => {
     try {
@@ -129,40 +182,6 @@ export const App: React.FC = () => {
   useEffect(() => {
     fetchProjects();
   }, []);
-
-  // Hardware-saving Eco Mode state (can be triggered by URL ?eco=1 or localStorage)
-  const ecoForcedByUrlRef = useRef<boolean>(false);
-  const [isEcoMode, setIsEcoMode] = useState<boolean>(() => {
-    try {
-      const params = new URLSearchParams(window.location.search);
-      if (params.get('eco') === '1' || params.get('low_spec') === '1') {
-        ecoForcedByUrlRef.current = true;
-        return true;
-      }
-      return localStorage.getItem('aether_eco_mode') === 'true';
-    } catch {
-      return false;
-    }
-  });
-
-  useEffect(() => {
-    try {
-      document.documentElement.classList.toggle('eco-mode', isEcoMode);
-      document.documentElement.classList.toggle('low-spec', isEcoMode);
-      // Launching once with the launcher's low-spec switch (?eco=1) is for that run only; it used to be saved
-      // and kept every later launch in eco mode until the user found the header toggle.
-      if (!ecoForcedByUrlRef.current) {
-        localStorage.setItem('aether_eco_mode', isEcoMode ? 'true' : 'false');
-      }
-    } catch (e) {
-      console.error('Failed to sync eco mode:', e);
-    }
-  }, [isEcoMode]);
-
-  const handleToggleEcoMode = () => {
-    ecoForcedByUrlRef.current = false;
-    setIsEcoMode(prev => !prev);
-  };
 
   const handleOpenSettings = (tab: 'model' | 'telegram' | 'tools' = 'model') => {
     setSettingsTab(tab);
@@ -199,9 +218,8 @@ export const App: React.FC = () => {
   const tokenRafRef = useRef<number | null>(null);
   const thoughtBufferRef = useRef<{ [msgId: string]: string }>({});
   const lastFlushRef = useRef<number>(0);
-  // Re-parsing the whole markdown message on every animation frame starves the main thread on long
-  // answers; ~12 UI updates per second still looks live while keeping the stream reader responsive.
-  const FLUSH_INTERVAL_MS = 80;
+  // Re-parsing on every animation frame starves long answers; 24ms keeps token paint snappy (~40fps cap) without blocking the stream reader.
+  const FLUSH_INTERVAL_MS = 24;
   const scheduleFlush = () => {
     if (tokenRafRef.current) return;
     const wait = Math.max(0, FLUSH_INTERVAL_MS - (performance.now() - lastFlushRef.current));
@@ -625,9 +643,9 @@ export const App: React.FC = () => {
       const el = document.getElementById(`msg-${messageId}`);
       if (el) {
         el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-        el.classList.add('ring-2', 'ring-amber-400', 'shadow-[0_0_25px_rgba(251,191,36,0.4)]');
+        el.classList.add('ring-1', 'ring-white/30', 'bg-white/[0.04]');
         setTimeout(() => {
-          el.classList.remove('ring-2', 'ring-amber-400', 'shadow-[0_0_25px_rgba(251,191,36,0.4)]');
+          el.classList.remove('ring-1', 'ring-white/30', 'bg-white/[0.04]');
         }, 2500);
       }
     }, 300);
@@ -854,12 +872,12 @@ export const App: React.FC = () => {
           session_id: activeSessionId,
           message: text,
           persona_id: selectedPersonaId,
-          model_config_override: effectiveModelConfig,
+          model_config_override: { ...effectiveModelConfig, think: enableThinking },
           user_message_id: userMsgId,
           assistant_message_id: assistantMsgId,
           images: images,
           mode: mode,
-          project: activeProject,
+          project: mode === 'code' ? activeProject : null,
           code_execution_mode: codeExecutionMode,
           language: currentLang
         }),
@@ -923,10 +941,14 @@ export const App: React.FC = () => {
                 }
               } else if (currentEvent === 'thought' || data.type === 'thought') {
                 setAgentState('thinking');
-                // Thought tokens arrive as fast as content tokens; batch them the same way
+                const isFirstThought = !streamLiveRef.current?.thought;
                 thoughtBufferRef.current[assistantMsgId] = (thoughtBufferRef.current[assistantMsgId] || '') + (data.content || '');
                 if (streamLiveRef.current) streamLiveRef.current.thought += (data.content || '');
-                scheduleFlush();
+                if (isFirstThought) {
+                  flushTokenBuffer();
+                } else {
+                  scheduleFlush();
+                }
               } else if (currentEvent === 'tool_start' || data.type === 'tool_start') {
                 setAgentState('calling_tool');
                 const newTool: ToolCall = {
@@ -992,7 +1014,8 @@ export const App: React.FC = () => {
                   return { ...m, tool_calls: calls };
                 }));
               } else if (currentEvent === 'token' || data.type === 'token') {
-                if (firstTokenTimeRef.current === null) {
+                const isFirstToken = firstTokenTimeRef.current === null;
+                if (isFirstToken) {
                   firstTokenTimeRef.current = performance.now();
                 }
                 setAgentState('generating');
@@ -1000,7 +1023,11 @@ export const App: React.FC = () => {
                 streamTokenCountRef.current += Math.max(1, Math.ceil(chunk.length / 2.8));
                 tokenBufferRef.current[assistantMsgId] = (tokenBufferRef.current[assistantMsgId] || '') + chunk;
                 if (streamLiveRef.current) streamLiveRef.current.content += chunk;
-                scheduleFlush();
+                if (isFirstToken) {
+                  flushTokenBuffer();
+                } else {
+                  scheduleFlush();
+                }
               } else if (currentEvent === 'done' || data.type === 'done') {
                 cancelScheduledFlush();
                 flushTokenBuffer();
@@ -1136,9 +1163,9 @@ export const App: React.FC = () => {
   const activePersona = personas.find(p => p.id === selectedPersonaId);
 
   return (
-    <div className="relative w-screen h-screen overflow-hidden flex bg-[#070b1c] text-slate-100 font-['Plus_Jakarta_Sans',sans-serif]">
-      {/* Dynamic Animated Liquid Glass Background */}
-      <LiquidBackground state={agentState} isEcoMode={isEcoMode} />
+    <div className="relative w-screen h-screen overflow-hidden flex bg-[#111113] text-zinc-100 font-['Inter',sans-serif]">
+      {/* Background hook (no-op in Obsidian Studio) */}
+      <LiquidBackground state={agentState} />
 
       {/* Sidebar */}
       <Sidebar
@@ -1162,17 +1189,7 @@ export const App: React.FC = () => {
           setSessions(prev => prev.map(s => s.id === id ? { ...s, title } : s));
         }}
         mode={mode}
-        onToggleMode={(m) => {
-          if (m === 'code') {
-            setIsNewProjectModalOpen(true);
-          } else {
-            setMode('chat');
-            setIsTerminalOpen(false);
-            try {
-              localStorage.setItem('aether_mode', 'chat');
-            } catch {}
-          }
-        }}
+        onToggleMode={handleToggleMode}
         projects={projects}
         activeProject={activeProject}
         onSelectProject={async (p) => {
@@ -1215,20 +1232,8 @@ export const App: React.FC = () => {
           isProbingModels={isProbingModels}
           onSelectModel={handleQuickSelectModel}
           onRefreshModels={() => probeAvailableModels(modelConfig)}
-          isEcoMode={isEcoMode}
-          onToggleEcoMode={handleToggleEcoMode}
           mode={mode}
-          onToggleMode={(m) => {
-            if (m === 'code') {
-              setIsNewProjectModalOpen(true);
-            } else {
-              setMode('chat');
-              setIsTerminalOpen(false);
-              try {
-                localStorage.setItem('aether_mode', 'chat');
-              } catch {}
-            }
-          }}
+          onToggleMode={handleToggleMode}
           projects={projects}
           activeProject={activeProject}
           codeExecutionMode={codeExecutionMode}
@@ -1249,37 +1254,65 @@ export const App: React.FC = () => {
           onOpenNewProject={() => setIsNewProjectModalOpen(true)}
           isTerminalOpen={isTerminalOpen}
           onToggleTerminal={() => setIsTerminalOpen(prev => !prev)}
+          isOverviewOpen={isOverviewOpen}
+          onToggleOverview={() => setIsOverviewOpen(prev => !prev)}
         />
 
-        {/* Chat Canvas & Input */}
-        <ChatView
-          messages={messages}
-          agentState={agentState}
-          onSendMessage={stableSendMessage}
-          onStopGeneration={handleStopGeneration}
-          isStreaming={isStreaming}
-          streamingMessageId={streamingMessageId}
-          onBookmarkToggle={stableBookmarkToggle}
-          onEditPrompt={stableEditPrompt}
-          temperature={modelConfig.temperature}
-          onTemperatureChange={handleTemperatureChange}
-          personas={personas}
-          activePersona={activePersona}
-          mode={mode}
-          activeProject={activeProject}
-          codeExecutionMode={codeExecutionMode}
-          onOpenNewProject={() => setIsNewProjectModalOpen(true)}
-          isTerminalOpen={isTerminalOpen}
-          onToggleTerminal={() => setIsTerminalOpen(prev => !prev)}
-          topNotice={modelConfig.provider === 'ollama' && ollamaSetup ? (
-            <OllamaSetupCard
-              setup={ollamaSetup}
-              pull={ollamaPull}
-              onRecheck={fetchOllamaStatus}
-              onPull={handlePullOllamaModel}
+        <div className="flex-1 flex min-h-0 overflow-hidden">
+          {/* Framed Inset Obsidian Chat Canvas */}
+          <div className="flex-1 flex flex-col min-w-0 min-h-0 bg-[#070709] md:rounded-xl md:border md:border-white/[0.08] md:mr-2 md:mb-2 overflow-hidden relative">
+            <ChatView
+              messages={messages}
+              agentState={agentState}
+              onSendMessage={stableSendMessage}
+              onStopGeneration={handleStopGeneration}
+              isStreaming={isStreaming}
+              streamingMessageId={streamingMessageId}
+              onBookmarkToggle={stableBookmarkToggle}
+              onEditPrompt={stableEditPrompt}
+              temperature={modelConfig.temperature}
+              onTemperatureChange={handleTemperatureChange}
+              personas={personas}
+              activePersona={activePersona}
+              mode={mode}
+              activeProject={activeProject}
+              codeExecutionMode={codeExecutionMode}
+              onCodeExecutionModeChange={handleSetCodeExecutionMode}
+              onToggleMode={handleToggleMode}
+              onOpenNewProject={() => setIsNewProjectModalOpen(true)}
+              isTerminalOpen={isTerminalOpen}
+              onToggleTerminal={() => setIsTerminalOpen(prev => !prev)}
+              modelConfig={modelConfig}
+              availableModels={availableModels}
+              isProbingModels={isProbingModels}
+              onSelectModel={handleQuickSelectModel}
+              onRefreshModels={() => probeAvailableModels(modelConfig)}
+              onOpenSettings={handleOpenSettings}
+              enableThinking={enableThinking}
+              onToggleThinking={handleToggleThinking}
+              topNotice={modelConfig.provider === 'ollama' && ollamaSetup ? (
+                <OllamaSetupCard
+                  setup={ollamaSetup}
+                  pull={ollamaPull}
+                  onRecheck={fetchOllamaStatus}
+                  onPull={handlePullOllamaModel}
+                  onOpenLogs={() => openTerminalTab('ollama')}
+                />
+              ) : null}
             />
-          ) : null}
-        />
+          </div>
+
+          <WorkspaceOverview
+            isOpen={isOverviewOpen}
+            onClose={() => setIsOverviewOpen(false)}
+            activeProject={mode === 'code' ? activeProject : null}
+            enabledToolCount={tools.filter(tl => tl.enabled).length}
+            totalToolCount={tools.length}
+            onOpenFiles={() => setIsWorkspaceDrawerOpen(true)}
+            onOpenTerminal={openTerminalTab}
+            onOpenToolsSettings={() => handleOpenSettings('tools')}
+          />
+        </div>
       </div>
 
       {/* Settings & Model Hub Modal */}
@@ -1337,6 +1370,10 @@ export const App: React.FC = () => {
           setActiveProject(p);
           fetchProjects();
         }}
+        initialTab={terminalTab}
+        onTabChange={setTerminalTab}
+        pendingCommand={pendingTerminalCommand}
+        onPendingCommandConsumed={() => setPendingTerminalCommand(null)}
         onAutoFix={(cmd, err) => {
           const autoPrompt = t('prompt_autofix', '【🚨 終端指令執行失敗，請自主分析報錯並自動修復代碼】：\n\n執行指令: {cmd}\n\n錯誤 Traceback:\n{err}\n\n請自主檢查專案代碼、定位問題、修改檔案並重新執行測試驗證！', { cmd, err });
           handleSendMessage(autoPrompt);

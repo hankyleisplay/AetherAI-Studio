@@ -153,6 +153,7 @@ export interface ModelConfig {
   temperature: number;
   max_tokens: number;
   context_window?: number;
+  think?: boolean;
 }
 
 export interface HardwareIssue {

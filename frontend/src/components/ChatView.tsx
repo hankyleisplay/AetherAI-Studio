@@ -1,14 +1,13 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { 
-  Send, 
-  Square, 
-  Sparkles, 
-  Search, 
-  Code2, 
-  Cpu, 
+import {
+  ArrowUp,
+  Square,
+  Sparkles,
+  Search,
+  Code2,
   FolderPlus,
   ArrowDown,
-  Paperclip,
+  Plus,
   UploadCloud,
   FileText,
   Loader2,
@@ -16,14 +15,18 @@ import {
   EyeOff,
   Mic,
   MicOff,
-  Sliders,
-  Compass,
-  Target,
   Image as ImageIcon,
   Terminal,
-  FolderGit2
+  FolderGit2,
+  ChevronDown,
+  Check,
+  RefreshCw,
+  Cpu,
+  Settings2,
+  MessageSquare,
+  BrainCircuit
 } from 'lucide-react';
-import { Message, AgentState, Persona } from '../types';
+import { Message, AgentState, Persona, ModelConfig, CodeExecutionMode } from '../types';
 import { MessageItem } from './MessageItem';
 import { useI18n } from '../i18n/I18nContext';
 
@@ -50,11 +53,21 @@ interface ChatViewProps {
   personas?: Persona[];
   activePersona?: Persona;
   mode?: 'chat' | 'code';
+  onToggleMode?: (m: 'chat' | 'code') => void;
   activeProject?: string | null;
-  codeExecutionMode?: 'auto' | 'accept_edit' | 'turbo';
+  codeExecutionMode?: CodeExecutionMode;
+  onCodeExecutionModeChange?: (mode: CodeExecutionMode) => void;
   onOpenNewProject?: () => void;
   isTerminalOpen?: boolean;
   onToggleTerminal?: () => void;
+  modelConfig?: ModelConfig;
+  availableModels?: string[];
+  isProbingModels?: boolean;
+  onSelectModel?: (model: string) => void;
+  onRefreshModels?: () => void;
+  onOpenSettings?: (tab?: 'model' | 'telegram' | 'tools') => void;
+  enableThinking?: boolean;
+  onToggleThinking?: () => void;
   /** Shown above the input, e.g. the local Ollama setup card */
   topNotice?: React.ReactNode;
 }
@@ -73,11 +86,21 @@ export const ChatView: React.FC<ChatViewProps> = ({
   personas = [],
   activePersona,
   mode = 'chat',
+  onToggleMode,
   activeProject = null,
   codeExecutionMode = 'auto',
+  onCodeExecutionModeChange,
   onOpenNewProject,
   isTerminalOpen = false,
   onToggleTerminal,
+  modelConfig,
+  availableModels = [],
+  isProbingModels = false,
+  onSelectModel,
+  onRefreshModels,
+  onOpenSettings,
+  enableThinking = false,
+  onToggleThinking,
   topNotice
 }) => {
   const { t, currentLang } = useI18n();
@@ -90,12 +113,25 @@ export const ChatView: React.FC<ChatViewProps> = ({
   const [isListening, setIsListening] = useState(false);
   const [isEnhancing, setIsEnhancing] = useState(false);
   const [prevPromptBeforeEnhance, setPrevPromptBeforeEnhance] = useState<string | null>(null);
+  const [isModelMenuOpen, setIsModelMenuOpen] = useState(false);
+
   const recognitionRef = useRef<any>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const modelMenuRef = useRef<HTMLDivElement>(null);
   const lastPastedRef = useRef<{ time: number; size: number }>({ time: 0, size: 0 });
+
+  useEffect(() => {
+    const onOutside = (e: MouseEvent) => {
+      if (modelMenuRef.current && !modelMenuRef.current.contains(e.target as Node)) {
+        setIsModelMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onOutside);
+    return () => document.removeEventListener('mousedown', onOutside);
+  }, []);
 
   const handleEnhancePrompt = async () => {
     if (!inputText.trim() || isEnhancing || isStreaming) return;
@@ -109,7 +145,6 @@ export const ChatView: React.FC<ChatViewProps> = ({
           prompt: inputText,
           temperature: temperature,
           persona_id: activePersona?.id || 'assistant',
-          // Template fallback uses the UI language; the AI rewrite keeps the prompt's own language
           language: currentLang
         })
       });
@@ -160,34 +195,22 @@ export const ChatView: React.FC<ChatViewProps> = ({
 
       const baseText = inputText;
 
-      recognition.onstart = () => {
-        setIsListening(true);
-      };
-
+      recognition.onstart = () => setIsListening(true);
       recognition.onresult = (event: any) => {
         let finalTranscript = '';
         let interimTranscript = '';
         for (let i = 0; i < event.results.length; ++i) {
           const item = event.results[i];
-          if (item.isFinal) {
-            finalTranscript += item[0].transcript;
-          } else {
-            interimTranscript += item[0].transcript;
-          }
+          if (item.isFinal) finalTranscript += item[0].transcript;
+          else interimTranscript += item[0].transcript;
         }
         const spoken = (finalTranscript + interimTranscript).trim();
         if (spoken) {
           setInputText(baseText.trim() ? `${baseText.trim()} ${spoken}` : spoken);
         }
       };
-
-      recognition.onerror = () => {
-        setIsListening(false);
-      };
-
-      recognition.onend = () => {
-        setIsListening(false);
-      };
+      recognition.onerror = () => setIsListening(false);
+      recognition.onend = () => setIsListening(false);
 
       recognitionRef.current = recognition;
       recognition.start();
@@ -211,10 +234,8 @@ export const ChatView: React.FC<ChatViewProps> = ({
       if (res.ok) {
         const data = await res.json();
         setUploadedFile({ name: data.filename, path: data.path });
-        // Functional update: this runs after an await (and from a listener bound once), so `inputText` here can
-        // be stale and would overwrite whatever the user typed meanwhile.
         const suggestion = t('prompt_analyze_uploaded', '請幫我分析工作區檔案 {path} 的內容與重點摘要。', { path: data.path });
-        setInputText(prev => (prev.trim() ? prev : suggestion));
+        setInputText((prev) => (prev.trim() ? prev : suggestion));
       }
     } catch (e) {
       console.error('File upload error:', e);
@@ -235,20 +256,18 @@ export const ChatView: React.FC<ChatViewProps> = ({
         base64,
         size: file.size
       };
-      setAttachedImages(prev => {
-        // Guard against duplicate image injection
-        const isDuplicate = prev.some(img => img.size === newImg.size && img.base64 === newImg.base64);
+      setAttachedImages((prev) => {
+        const isDuplicate = prev.some((img) => img.size === newImg.size && img.base64 === newImg.base64);
         if (isDuplicate) return prev;
         return [...prev, newImg];
       });
     };
     reader.readAsDataURL(file);
-    // Background upload so workspace tools have the physical file available
     handleFileUpload(file);
   };
 
   const removeAttachedImage = (index: number) => {
-    setAttachedImages(prev => prev.filter((_, i) => i !== index));
+    setAttachedImages((prev) => prev.filter((_, i) => i !== index));
   };
 
   const handleImagePaste = (
@@ -269,7 +288,6 @@ export const ChatView: React.FC<ChatViewProps> = ({
             if (e.stopPropagation) e.stopPropagation();
           }
 
-          // Debounce duplicate paste events within 500ms for the same file size
           const now = Date.now();
           if (now - lastPastedRef.current.time < 500 && lastPastedRef.current.size === file.size) {
             return true;
@@ -278,7 +296,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
 
           const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
           processImageFile(file, `pasted_image_${timestamp}.png`);
-          return true; // Stop after processing first image file
+          return true;
         }
       }
     }
@@ -291,16 +309,12 @@ export const ChatView: React.FC<ChatViewProps> = ({
 
   useEffect(() => {
     const onGlobalPaste = (e: ClipboardEvent) => {
-      // Ignore if user is pasting inside an input, textarea, or contenteditable element
       const target = e.target as HTMLElement | null;
       const activeEl = document.activeElement as HTMLElement | null;
       const isTextInput = (el: HTMLElement | null) =>
         Boolean(el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable));
 
-      if (isTextInput(target) || isTextInput(activeEl)) {
-        return;
-      }
-
+      if (isTextInput(target) || isTextInput(activeEl)) return;
       handleImagePaste(e.clipboardData, e);
     };
 
@@ -329,18 +343,15 @@ export const ChatView: React.FC<ChatViewProps> = ({
   const lastScrollTimeRef = useRef(0);
   const scrollRafRef = useRef<number | null>(null);
 
-  // Direct wheel & touch listeners to immediately detect upward user scroll intent
   useEffect(() => {
     const container = scrollContainerRef.current;
     if (!container) return;
 
     const onWheel = (e: WheelEvent) => {
-      // If user wheels UP (deltaY < 0), immediately lock auto-scroll to allow reading!
       if (e.deltaY < 0) {
         userScrolledUpRef.current = true;
         setShowScrollBottom(true);
       } else if (e.deltaY > 0) {
-        // Wheeling down: if reaching near bottom, unlock auto-scroll
         const distFromBottom = container.scrollHeight - container.scrollTop - container.clientHeight;
         if (distFromBottom < 40) {
           userScrolledUpRef.current = false;
@@ -388,7 +399,6 @@ export const ChatView: React.FC<ChatViewProps> = ({
     if (!scrollContainerRef.current) return;
 
     if (isStreaming) {
-      // If user has intentionally scrolled up to read, DO NOT force auto-scroll down!
       if (userScrolledUpRef.current) return;
 
       isAutoScrollingRef.current = true;
@@ -408,7 +418,6 @@ export const ChatView: React.FC<ChatViewProps> = ({
         });
       }
     } else {
-      // When not streaming, smoothly scroll to bottom only if user hasn't explicitly scrolled up
       if (!userScrolledUpRef.current) {
         scrollToBottom(true);
       }
@@ -429,7 +438,6 @@ export const ChatView: React.FC<ChatViewProps> = ({
 
     if (!isAutoScrollingRef.current) {
       if (scrollTop < prevScrollTopRef.current - 15) {
-        // User scrolled upward
         userScrolledUpRef.current = true;
       }
     }
@@ -444,9 +452,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    // Enter that confirms an IME candidate (注音, 拼音, かな) must not send the message
     if (e.nativeEvent.isComposing || (e as any).keyCode === 229) return;
-    // Support Tab indentation for structured prompts
     if (e.key === 'Tab') {
       e.preventDefault();
       const target = e.currentTarget;
@@ -455,14 +461,12 @@ export const ChatView: React.FC<ChatViewProps> = ({
       const value = target.value;
 
       if (start !== end) {
-        // Multi-line selection indent/unindent
         const before = value.substring(0, start);
         const selected = value.substring(start, end);
         const after = value.substring(end);
 
         if (e.shiftKey) {
-          // Unindent: remove 2 leading spaces from each selected line
-          const lines = selected.split('\n').map(l => l.startsWith('  ') ? l.slice(2) : l.startsWith(' ') ? l.slice(1) : l);
+          const lines = selected.split('\n').map((l) => (l.startsWith('  ') ? l.slice(2) : l.startsWith(' ') ? l.slice(1) : l));
           const replaced = lines.join('\n');
           setInputText(before + replaced + after);
           setTimeout(() => {
@@ -470,8 +474,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
             target.selectionEnd = start + replaced.length;
           }, 0);
         } else {
-          // Indent: add 2 leading spaces to each selected line
-          const lines = selected.split('\n').map(l => '  ' + l);
+          const lines = selected.split('\n').map((l) => '  ' + l);
           const replaced = lines.join('\n');
           setInputText(before + replaced + after);
           setTimeout(() => {
@@ -480,7 +483,6 @@ export const ChatView: React.FC<ChatViewProps> = ({
           }, 0);
         }
       } else {
-        // Single cursor position: insert 2 spaces
         setInputText(value.substring(0, start) + '  ' + value.substring(end));
         setTimeout(() => {
           target.selectionStart = target.selectionEnd = start + 2;
@@ -501,9 +503,8 @@ export const ChatView: React.FC<ChatViewProps> = ({
     setShowScrollBottom(false);
     setTimeout(() => scrollToBottom(true), 50);
     const trimmedInput = inputText.trim();
-    const imagesPayload = attachedImages.map(img => img.base64);
+    const imagesPayload = attachedImages.map((img) => img.base64);
 
-    // If there is an uploaded file attached
     if (uploadedFile) {
       let finalMessage = '';
       if (!trimmedInput) {
@@ -512,7 +513,9 @@ export const ChatView: React.FC<ChatViewProps> = ({
           .replace('{name}', uploadedFile.name);
       } else {
         if (!trimmedInput.includes(uploadedFile.path) && !trimmedInput.includes(uploadedFile.name)) {
-          finalMessage = `${trimmedInput}\n\n${t('attached_file_tag', '[附加工作區檔案: {path} ({name})]').replace('{path}', uploadedFile.path).replace('{name}', uploadedFile.name)}`;
+          finalMessage = `${trimmedInput}\n\n${t('attached_file_tag', '[附加工作區檔案: {path} ({name})]')
+            .replace('{path}', uploadedFile.path)
+            .replace('{name}', uploadedFile.name)}`;
         } else {
           finalMessage = trimmedInput;
         }
@@ -528,7 +531,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
     }
 
     if (!trimmedInput && imagesPayload.length === 0) return;
-    const msgToSend = trimmedInput || (imagesPayload.length > 0 ? t('prompt_analyze_image', '請詳細分析此圖片並說明其內容、文字與關鍵細節。') : "");
+    const msgToSend = trimmedInput || (imagesPayload.length > 0 ? t('prompt_analyze_image', '請詳細分析此圖片並說明其內容、文字與關鍵細節。') : '');
     onSendMessage(msgToSend, imagesPayload.length > 0 ? imagesPayload : undefined);
     setInputText('');
     setAttachedImages([]);
@@ -537,7 +540,6 @@ export const ChatView: React.FC<ChatViewProps> = ({
     }
   };
 
-  // Auto-resize textarea to fit multi-line structured & enhanced prompts seamlessly
   useEffect(() => {
     if (textareaRef.current) {
       textareaRef.current.style.height = 'auto';
@@ -552,70 +554,74 @@ export const ChatView: React.FC<ChatViewProps> = ({
 
   const suggestions = [
     {
-      icon: <Search className="w-4 h-4 text-cyan-400" />,
+      icon: <Search className="w-4 h-4 text-zinc-400 group-hover:text-zinc-100 transition-colors" />,
       title: t('sugg_1_title', '全球即時科技情報研析'),
       desc: t('sugg_1_desc', '多來源交叉檢索國際最新開源模型與架構突破'),
       prompt: t('sugg_1_prompt', '請幫我檢索全球最新一週的頂尖 AI 開源模型進展（包含架構變革、推論效能與評測指標），並彙整為結構化技術簡報。')
     },
     {
-      icon: <Code2 className="w-4 h-4 text-amber-400" />,
+      icon: <Code2 className="w-4 h-4 text-zinc-400 group-hover:text-zinc-100 transition-colors" />,
       title: t('sugg_2_title', '高階演算法沙盒數值驗證'),
       desc: t('sugg_2_desc', '以 Python 沙盒即時編譯執行工程演算法與數值模型'),
       prompt: t('sugg_2_prompt', '請使用 Python 沙盒撰寫並驗證一個具備自適應權重的高階數值分析或圖論演算法，展示計算結果與執行效能指標。')
     },
     {
-      icon: <FolderPlus className="w-4 h-4 text-blue-400" />,
+      icon: <FolderPlus className="w-4 h-4 text-zinc-400 group-hover:text-zinc-100 transition-colors" />,
       title: t('sugg_3_title', '工作區專案工程架構管理'),
       desc: t('sugg_3_desc', '安全受控沙盒環境下的工程架構建立與檔案 I/O'),
       prompt: t('sugg_3_prompt', '請在 workspace 目錄中建立系統架構藍圖 architecture.md，結構化定義模組規格與資料流模型，並列出目錄檔案驗證。')
     },
     {
-      icon: <EyeOff className="w-4 h-4 text-purple-400" />,
+      icon: <EyeOff className="w-4 h-4 text-zinc-400 group-hover:text-zinc-100 transition-colors" />,
       title: t('sugg_4_title', '反轉神作劇情解密與趣味防雷'),
       desc: t('sugg_4_desc', '探討經典反轉神作與真相，自動套用 ||黑幕防雷|| 互動解鎖'),
       prompt: t('sugg_4_prompt', '請推薦三部擁有震撼結局的經典反轉神作，並針對核心大結局真相使用 ||黑幕防雷|| 標籤與 <details> 折疊卡片進行隱藏，讓我親自點擊揭曉！')
     }
   ];
 
+  const canSend = Boolean(inputText.trim() || uploadedFile || attachedImages.length > 0);
+
   return (
     <div className="flex-1 flex flex-col min-h-0 relative z-10 overflow-hidden">
-      
       {/* Messages Scroll Container */}
-      <div 
+      <div
         ref={scrollContainerRef}
         onScroll={handleScroll}
-        className="flex-1 overflow-y-auto px-2 md:px-6 py-4 space-y-2"
+        className="flex-1 overflow-y-auto px-3 md:px-6 py-4 space-y-2"
       >
         {messages.length === 0 ? (
-          /* Empty State Welcome Screen */
+          /* Minimalist Obsidian Welcome Screen */
           <div className="h-full flex flex-col items-center justify-center max-w-2xl mx-auto text-center px-4 py-8">
-            <div className="w-16 h-16 rounded-3xl glass-panel flex items-center justify-center mb-5 shadow-[0_0_40px_rgba(94,231,255,0.3)]">
-              <Sparkles className="w-8 h-8 text-cyan-300" />
+            <div className="w-11 h-11 rounded-xl bg-[#111113] border border-white/[0.08] flex items-center justify-center mb-5">
+              <svg viewBox="0 0 24 24" fill="none" className="w-6 h-6 text-zinc-300" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M4 19L10.2 5.2C10.9 3.6 13.1 3.6 13.8 5.2L20 19" />
+                <path d="M7.5 14.5C9.8 13.2 14.2 13.2 16.5 14.5" />
+              </svg>
             </div>
 
-            <h2 className="text-2xl md:text-3xl font-extrabold bg-gradient-to-r from-white via-cyan-100 to-cyan-300 bg-clip-text text-transparent mb-2">
+            <h2 className="text-2xl md:text-[28px] font-medium tracking-tight text-zinc-100 mb-2">
               {t('brand_name', 'Aether AI Studio')}
             </h2>
-            <p className="text-sm text-slate-400 max-w-md mb-8 leading-relaxed">
-              {t('system_desc', '企業級本地與雲端雙模自主智能體系統 • Liquid Glass Optical Aesthetics。已就緒支援 Ollama 本地開源模型與各主流雲端 LLM 引擎。')}
+            <p className="text-[13px] text-zinc-500 max-w-md mb-8 leading-relaxed">
+              {t('system_desc', '已就緒支援 Ollama 本地開源模型與各主流雲端 LLM 引擎。')}
             </p>
 
             {/* Quick Suggestion Cards */}
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 w-full text-left">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 w-full text-left">
               {suggestions.map((s, idx) => (
                 <button
                   key={idx}
                   onClick={() => onSendMessage(s.prompt)}
-                  className="p-3.5 rounded-3xl glass-panel text-left transition-transform duration-300 hover:-translate-y-0.5 flex items-start gap-3 group active:scale-[0.98]"
+                  className="p-3.5 rounded-xl bg-[#111113] hover:bg-[#161619] border border-white/[0.07] hover:border-white/[0.15] text-left transition-colors flex items-start gap-3 group active:scale-[0.99]"
                 >
-                  <div className="p-2 rounded-xl bg-white/[0.05] border border-white/10 group-hover:bg-cyan-500/20 transition-colors shrink-0">
+                  <div className="p-2 rounded-lg bg-[#18181B] border border-white/[0.07] shrink-0">
                     {s.icon}
                   </div>
-                  <div>
-                    <h4 className="text-xs font-semibold text-slate-200 group-hover:text-cyan-300 transition-colors">
+                  <div className="min-w-0">
+                    <h4 className="text-xs font-medium text-zinc-200 group-hover:text-white transition-colors">
                       {s.title}
                     </h4>
-                    <p className="text-[11px] text-slate-400 mt-0.5 line-clamp-2">
+                    <p className="text-[11px] text-zinc-500 mt-0.5 line-clamp-2 leading-relaxed">
                       {s.desc}
                     </p>
                   </div>
@@ -624,23 +630,32 @@ export const ChatView: React.FC<ChatViewProps> = ({
             </div>
           </div>
         ) : (
-          messages.map((m, idx) => (
-            <MessageItem
-              key={m.id || idx}
-              message={m}
-              isStreaming={isStreaming && (streamingMessageId ? m.id === streamingMessageId : idx === messages.length - 1 && m.role === 'assistant')}
-              onBookmarkToggle={onBookmarkToggle}
-              onEditPrompt={onEditPrompt}
-              onLoadToInput={(content) => {
-                setInputText(content);
-                if (textareaRef.current) {
-                  textareaRef.current.focus();
+          <div className="max-w-3xl mx-auto w-full space-y-1">
+            {messages.map((m, idx) => (
+              <MessageItem
+                key={m.id || idx}
+                message={m}
+                isStreaming={
+                  isStreaming &&
+                  (streamingMessageId ? m.id === streamingMessageId : idx === messages.length - 1 && m.role === 'assistant')
                 }
-              }}
-              persona={personas.find(p => p.id === m.persona_id) || activePersona}
-              agentState={isStreaming && (streamingMessageId ? m.id === streamingMessageId : idx === messages.length - 1) ? agentState : undefined}
-            />
-          ))
+                onBookmarkToggle={onBookmarkToggle}
+                onEditPrompt={onEditPrompt}
+                onLoadToInput={(content) => {
+                  setInputText(content);
+                  if (textareaRef.current) {
+                    textareaRef.current.focus();
+                  }
+                }}
+                persona={personas.find((p) => p.id === m.persona_id) || activePersona}
+                agentState={
+                  isStreaming && (streamingMessageId ? m.id === streamingMessageId : idx === messages.length - 1)
+                    ? agentState
+                    : undefined
+                }
+              />
+            ))}
+          </div>
         )}
         <div ref={messagesEndRef} className="h-4" />
       </div>
@@ -649,352 +664,504 @@ export const ChatView: React.FC<ChatViewProps> = ({
       {showScrollBottom && (
         <button
           onClick={() => scrollToBottom(true)}
-          className="absolute bottom-28 right-6 md:right-10 px-3.5 py-2 rounded-full glass-panel text-cyan-200 hover:text-white transition-transform duration-200 hover:scale-105 active:scale-95 flex items-center gap-2 z-30 group"
+          className="absolute bottom-36 right-6 md:right-10 px-3 py-1.5 rounded-full bg-[#18181B] border border-white/[0.12] hover:border-white/[0.22] text-zinc-200 hover:text-white transition-all flex items-center gap-1.5 z-30 shadow-lg text-xs font-medium"
           title={t('scroll_to_bottom', '滑至最底部')}
         >
-          <div className="p-1 rounded-full bg-cyan-500/20 border border-cyan-400/30 group-hover:bg-cyan-500/30 transition-all">
-            <ArrowDown className="w-3.5 h-3.5 text-cyan-300 group-hover:translate-y-0.5 transition-transform" />
-          </div>
+          <ArrowDown className="w-3.5 h-3.5 text-zinc-400" />
           {isStreaming ? (
-            <span className="flex items-center gap-1.5 text-xs font-semibold pr-1">
-              <span className="w-2 h-2 rounded-full bg-cyan-400 animate-ping inline-block" />
-              <span className="text-cyan-200">{t('streaming_generating', 'AI 生成中 (點擊回到底部)')}</span>
+            <span className="flex items-center gap-1.5">
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse inline-block" />
+              <span>{t('streaming_generating', '生成中')}</span>
             </span>
           ) : (
-            <span className="text-xs font-semibold pr-1 text-slate-200">{t('scroll_to_bottom', '回到底部')}</span>
+            <span>{t('scroll_to_bottom', '回到底部')}</span>
           )}
         </button>
       )}
 
-      {/* Reasoning Tuning Capsule & Chat Input Dock */}
-      <div className="p-3 md:p-5 max-w-4xl w-full mx-auto space-y-2">
+      {/* Layered Workstation Composer Dock */}
+      <div className="px-3 md:px-6 pb-4 md:pb-5 pt-2 max-w-3xl w-full mx-auto space-y-2">
         {topNotice}
-        
-        {/* Code Mode Active Banner & Controls */}
-        {mode === 'code' && (
-          <div className="flex items-center justify-between px-3.5 py-2 rounded-xl bg-emerald-950/40 border border-emerald-500/35 backdrop-blur-md text-xs font-mono shadow-sm animate-in fade-in duration-150">
-            <div className="flex items-center gap-2 min-w-0">
-              <span className="flex items-center gap-1.5 text-emerald-400 font-bold shrink-0">
-                <Terminal className="w-3.5 h-3.5 text-emerald-400" />
-                <span className="hidden sm:inline">{t('code_mode_label', 'Code 模式:')}</span>
-              </span>
-              <button
-                type="button"
-                onClick={onOpenNewProject}
-                className="text-cyan-300 hover:text-cyan-200 underline decoration-cyan-500/50 flex items-center gap-1 font-semibold truncate max-w-[150px] sm:max-w-[220px]"
-                title={t('switch_project_tooltip', '點擊切換專案或工作資料夾')}
-              >
-                <FolderGit2 className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
-                <span className="truncate">{activeProject || t('workspace_root', 'Root (工作區根目錄)')}</span>
-              </button>
-              <span className="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 text-[10px] border border-emerald-500/40 font-bold uppercase shrink-0">
-                {codeExecutionMode}
-              </span>
-            </div>
 
-            {onToggleTerminal && (
-              <button
-                type="button"
-                onClick={onToggleTerminal}
-                className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-all shrink-0 ${
-                  isTerminalOpen
-                    ? 'bg-emerald-500/25 text-emerald-300 border border-emerald-500/40 font-bold shadow-[0_0_10px_rgba(16,185,129,0.25)]'
-                    : 'text-slate-300 hover:text-white bg-white/5 hover:bg-white/10'
-                }`}
-                title={t('toggle_terminal_tooltip', '開啟或收合右側終端機')}
-              >
-                <Terminal className="w-3 h-3 text-emerald-400" />
-                <span>{isTerminalOpen ? t('terminal_collapse', '收合終端機') : t('terminal_expand', '展開終端機 (>_)')}</span>
-              </button>
-            )}
-          </div>
-        )}
-        
-        {/* Inline Reasoning Temperature Capsule */}
-        {onTemperatureChange && (
-          <div className="flex items-center justify-between px-2 text-xs gap-2 overflow-x-auto">
-            <div className="flex items-center gap-1.5 text-slate-400 whitespace-nowrap shrink-0">
-              <Sliders className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
-              <span className="text-[11px] font-medium">{t('reasoning_tuning', '推論調優')}:</span>
-            </div>
-
-            <div className="flex items-center gap-1 p-1 rounded-full glass-panel shrink-0">
-              {/* Precise (0.2) */}
-              <button
-                type="button"
-                onClick={() => onTemperatureChange(0.2)}
-                className={`px-2.5 py-1 rounded-full text-[11px] font-medium transition-all flex items-center gap-1 whitespace-nowrap ${
-                  temperature <= 0.3
-                    ? 'bg-cyan-500/25 text-cyan-200 border border-cyan-400/40 shadow-sm'
-                    : 'text-slate-400 hover:text-slate-200'
-                }`}
-                title={t('reasoning_precise_desc', '低隨機度 (0.2)，適合代碼架構、數學證明、嚴格邏輯')}
-              >
-                <Target className="w-3 h-3 text-cyan-400 shrink-0" />
-                <span>{t('reasoning_precise', '精確嚴謹 (0.2)')}</span>
-              </button>
-
-              {/* Balanced (0.7) */}
-              <button
-                type="button"
-                onClick={() => onTemperatureChange(0.7)}
-                className={`px-2.5 py-1 rounded-full text-[11px] font-medium transition-all flex items-center gap-1 whitespace-nowrap ${
-                  temperature > 0.3 && temperature <= 0.8
-                    ? 'bg-blue-500/25 text-blue-200 border border-blue-400/40 shadow-sm'
-                    : 'text-slate-400 hover:text-slate-200'
-                }`}
-                title={t('reasoning_balanced_desc', '均衡隨機度 (0.7)，適合綜合問答、系統工程、文檔解析')}
-              >
-                <Compass className="w-3 h-3 text-blue-400 shrink-0" />
-                <span>{t('reasoning_balanced', '標準平衡 (0.7)')}</span>
-              </button>
-
-              {/* Creative (1.1) */}
-              <button
-                type="button"
-                onClick={() => onTemperatureChange(1.1)}
-                className={`px-2.5 py-1 rounded-full text-[11px] font-medium transition-all flex items-center gap-1 whitespace-nowrap ${
-                  temperature > 0.8
-                    ? 'bg-purple-500/25 text-purple-200 border border-purple-400/40 shadow-sm'
-                    : 'text-slate-400 hover:text-slate-200'
-                }`}
-                title={t('reasoning_creative_desc', '高隨機度 (1.1)，適合頭腦風暴、靈感探索、方案發散')}
-              >
-                <Sparkles className="w-3 h-3 text-purple-400 shrink-0" />
-                <span>{t('reasoning_creative', '發散創意 (1.1)')}</span>
-              </button>
-            </div>
-          </div>
-        )}
-
-        {/* Input Dock Container */}
-        <div 
-          onDragOver={(e) => { e.preventDefault(); setIsDragging(true); }}
+        {/* Outer Tray (#111113) */}
+        <div
+          onDragOver={(e) => {
+            e.preventDefault();
+            setIsDragging(true);
+          }}
           onDragLeave={() => setIsDragging(false)}
           onDrop={handleDrop}
-          className={`glass-panel rounded-3xl p-2 md:p-3 transition-[border-color,box-shadow] duration-300 ${
-            isDragging 
-              ? 'border-cyan-400 bg-cyan-500/10 shadow-[0_0_30px_rgba(0,242,254,0.3)]' 
-              : 'border-white/15 focus-within:border-cyan-400/50 focus-within:shadow-[0_0_25px_rgba(0,242,254,0.2)]'
+          className={`relative rounded-2xl p-1.5 transition-colors border shadow-[0_12px_36px_rgba(0,0,0,0.5)] ${
+            isDragging
+              ? 'bg-[#16161A] border-white/30'
+              : 'bg-[#111113] border-white/[0.09]'
           }`}
         >
           {/* Drag & Drop Visual Overlay */}
           {isDragging && (
-            <div className="absolute inset-0 z-20 rounded-3xl bg-cyan-950/80 backdrop-blur-md flex flex-col items-center justify-center border-2 border-dashed border-cyan-400 text-cyan-200">
-              <UploadCloud className="w-8 h-8 animate-bounce mb-1" />
-              <p className="text-xs font-semibold">{t('drag_drop_hint', '放開滑鼠即可將檔案上傳至工作區')}</p>
+            <div className="absolute inset-0 z-20 rounded-2xl bg-[#111113]/95 flex flex-col items-center justify-center border border-dashed border-white/30 text-zinc-200">
+              <UploadCloud className="w-7 h-7 mb-1.5 text-zinc-300" />
+              <p className="text-xs font-medium">{t('drag_drop_hint', '放開滑鼠即可將檔案上傳至工作區')}</p>
             </div>
           )}
 
-          {/* Hidden File Input */}
-          <input
-            ref={fileInputRef}
-            type="file"
-            multiple
-            accept="image/*,.txt,.md,.py,.js,.ts,.json,.csv,.pdf,.html,.css"
-            className="hidden"
-            onChange={(e) => {
-              if (e.target.files && e.target.files.length > 0) {
-                for (let i = 0; i < e.target.files.length; i++) {
-                  const file = e.target.files[i];
-                  if (file.type.startsWith('image/') || /\.(png|jpe?g|webp|gif|bmp)$/i.test(file.name)) {
-                    processImageFile(file);
-                  } else {
-                    handleFileUpload(file);
-                  }
-                }
-                e.target.value = '';
-              }
-            }}
-          />
-
-          {/* Uploaded File Chip */}
-          {uploadedFile && (
-            <div className="mb-2.5 flex items-center justify-between gap-2 p-2 px-3 rounded-xl bg-cyan-500/20 border border-cyan-400/40 text-xs text-cyan-100 shadow-[0_0_12px_rgba(0,242,254,0.15)] w-full max-w-md backdrop-blur-md">
-              <div className="flex items-center gap-2 overflow-hidden">
-                <div className="w-6 h-6 rounded-lg bg-cyan-500/30 flex items-center justify-center shrink-0 border border-cyan-400/30">
-                  <FileText className="w-3.5 h-3.5 text-cyan-300" />
+          {/* Top Context Strip inside Outer Tray */}
+          <div className="px-2 py-1 flex items-center justify-between gap-2 text-xs text-zinc-400 flex-wrap">
+            <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
+              {/* Segmented Mode Switcher: Chat | Code */}
+              {onToggleMode ? (
+                <div className="flex items-center gap-0.5 bg-[#18181B] border border-white/[0.07] rounded-md p-0.5">
+                  <button
+                    type="button"
+                    onClick={() => onToggleMode('chat')}
+                    className={`flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium transition-colors ${
+                      mode === 'chat'
+                        ? 'bg-white/[0.10] text-zinc-100'
+                        : 'text-zinc-500 hover:text-zinc-200'
+                    }`}
+                  >
+                    <MessageSquare className="w-3 h-3" />
+                    <span>{t('mode_chat_short', '對話')}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onToggleMode('code')}
+                    className={`flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium transition-colors ${
+                      mode === 'code'
+                        ? 'bg-white/[0.10] text-zinc-100'
+                        : 'text-zinc-500 hover:text-zinc-200'
+                    }`}
+                  >
+                    <Terminal className="w-3 h-3" />
+                    <span>Code</span>
+                  </button>
                 </div>
-                <div className="flex flex-col min-w-0">
-                  <span className="font-semibold text-white truncate">{uploadedFile.name}</span>
-                  <span className="text-[10px] text-cyan-300/80 font-mono truncate">{uploadedFile.path} ({t('workspace_mounted', '工作區已掛載')})</span>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setUploadedFile(null)}
-                className="hover:text-rose-300 text-slate-400 p-1 rounded-lg hover:bg-white/10 transition-colors shrink-0"
-                title={t('remove_attachment', '移除附加檔案')}
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          )}
+              ) : (
+                <span className="flex items-center gap-1.5 px-2 py-1 text-[11px] text-zinc-400">
+                  <MessageSquare className="w-3.5 h-3.5 text-zinc-500" />
+                  <span>{mode === 'code' ? t('code_mode', 'Code 模式') : t('mode_chat_short', '對話')}</span>
+                </span>
+              )}
 
-          {/* Attached Images Thumbnail Preview Dock */}
-          {attachedImages.length > 0 && (
-            <div className="mb-2.5 flex flex-wrap items-center gap-2.5 p-2 rounded-xl bg-cyan-950/40 border border-cyan-500/30 backdrop-blur-md">
-              {attachedImages.map((img, idx) => (
-                <div 
-                  key={img.id}
-                  className="relative group rounded-xl overflow-hidden border border-cyan-400/40 shadow-md bg-black/50 w-20 h-20 shrink-0 transition-transform hover:scale-[1.03]"
-                >
-                  <img
-                    src={img.dataUrl}
-                    alt={img.name}
-                    className="w-full h-full object-cover rounded-xl"
-                  />
-                  <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/20 to-transparent flex flex-col justify-between p-1 opacity-90 group-hover:opacity-100 transition-opacity">
+              {/* Project Context & Code Execution Controls ONLY in Code Mode */}
+              {mode === 'code' && (
+                <>
+                  <span className="text-zinc-700 select-none">|</span>
+                  {onOpenNewProject ? (
                     <button
                       type="button"
-                      onClick={() => removeAttachedImage(idx)}
-                      className="self-end p-1 rounded-full bg-rose-600/90 hover:bg-rose-500 text-white shadow transition-all hover:scale-110"
-                      title={t('remove_image', '移除此圖片')}
+                      onClick={onOpenNewProject}
+                      className="flex items-center gap-1.5 px-2 py-0.5 rounded-md hover:bg-white/[0.06] text-zinc-300 hover:text-zinc-100 transition-colors min-w-0"
+                      title={t('switch_project_tooltip', '點擊切換專案或工作資料夾')}
                     >
-                      <X className="w-2.5 h-2.5" />
+                      <FolderGit2 className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
+                      <span className="text-[11px] font-medium truncate max-w-[140px]">
+                        {activeProject || t('root_workspace', 'Root')}
+                      </span>
+                      <ChevronDown className="w-3 h-3 text-zinc-500 shrink-0" />
                     </button>
-                    <span className="text-[9px] text-cyan-200 truncate font-mono px-1 pb-0.5" title={img.name}>
-                      {img.name}
+                  ) : (
+                    <span className="px-2 py-0.5 text-[11px] text-zinc-500 truncate max-w-[140px]">
+                      {activeProject || 'Root'}
                     </span>
+                  )}
+
+                  <span className="text-zinc-700 select-none">|</span>
+                  <div className="flex items-center gap-0.5 bg-[#18181B] border border-white/[0.07] rounded-md p-0.5">
+                    {(['auto', 'accept_edit', 'turbo'] as CodeExecutionMode[]).map((m) => (
+                      <button
+                        key={m}
+                        type="button"
+                        onClick={() => onCodeExecutionModeChange?.(m)}
+                        className={`px-1.5 py-0.5 rounded text-[10px] font-mono transition-colors ${
+                          codeExecutionMode === m
+                            ? 'bg-white/[0.10] text-zinc-100 font-medium'
+                            : 'text-zinc-500 hover:text-zinc-300'
+                        }`}
+                      >
+                        {m === 'accept_edit' ? 'Accept' : m === 'turbo' ? 'Turbo' : 'Auto'}
+                      </button>
+                    ))}
                   </div>
-                </div>
-              ))}
-              <div className="text-[11px] text-cyan-300/90 flex items-center gap-1.5 px-2 py-1 rounded-lg bg-cyan-500/15 border border-cyan-400/20 font-mono">
-                <ImageIcon className="w-3.5 h-3.5 text-cyan-300 animate-pulse" />
-                <span>{t('images_loaded', '{count} 張圖片已載入視覺辨識').replace('{count}', String(attachedImages.length))}</span>
-              </div>
+
+                  {onToggleTerminal && (
+                    <button
+                      type="button"
+                      onClick={onToggleTerminal}
+                      className={`flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-mono transition-colors border ${
+                        isTerminalOpen
+                          ? 'bg-white/[0.09] text-zinc-100 border-white/[0.16]'
+                          : 'text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.05] border-transparent'
+                      }`}
+                    >
+                      <Terminal className="w-3 h-3" />
+                      <span>{isTerminalOpen ? t('terminal_collapse', '收合終端') : t('terminal_expand', '終端機')}</span>
+                    </button>
+                  )}
+                </>
+              )}
             </div>
-          )}
 
-          <textarea
-            ref={textareaRef}
-            rows={1}
-            value={inputText}
-            onChange={handleInputResize}
-            onKeyDown={handleKeyDown}
-            onPaste={handlePaste}
-            placeholder={
-              attachedImages.length > 0
-                ? t('placeholder_attached_images', '已附加 {count} 張視覺圖像，可直接按 Enter 發送進行多模態/OCR深度分析...').replace('{count}', String(attachedImages.length))
-                : uploadedFile 
-                  ? t('placeholder_attached_file', '已附加「{name}」，直接按 Enter 發送或輸入自訂分析要求...').replace('{name}', uploadedFile.name)
-                  : t('chat_placeholder', '請輸入指令或問題... (支援 Ctrl+V 貼上或拖曳圖片/代碼至此，Enter 發送)')
-            }
-            disabled={isStreaming}
-            className="w-full bg-transparent px-3 py-2 text-sm md:text-[15px] text-slate-100 placeholder-slate-300/70 focus:outline-none resize-none max-h-80 overflow-y-auto font-sans leading-relaxed whitespace-pre-wrap selection:bg-cyan-500/30"
-          />
-
-          <div className="flex items-center justify-between pt-2 border-t border-white/[0.06] mt-1 px-1">
-            <div className="flex items-center gap-2">
-              {/* File Upload Trigger Button */}
-              <button
-                type="button"
-                onClick={() => fileInputRef.current?.click()}
-                disabled={isUploading || isStreaming}
-                className="p-1.5 px-2 rounded-full glass-button text-slate-400 hover:text-cyan-300 transition-colors flex items-center gap-1 text-xs"
-                title={t('upload_file', '上傳檔案')}
-              >
-                {isUploading ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin text-cyan-400" />
-                ) : (
-                  <Paperclip className="w-3.5 h-3.5" />
-                )}
-                <span className="hidden sm:inline text-[11px]">{t('upload_file', '上傳檔案')}</span>
-              </button>
-
-              {/* Voice Dictation (Speech Recognition) Button */}
-              <button
-                type="button"
-                onClick={toggleListening}
-                disabled={isStreaming}
-                className={`p-1.5 px-2 rounded-full glass-button transition-all flex items-center gap-1 text-xs ${
-                  isListening 
-                    ? 'bg-rose-500/20 text-rose-300 border-rose-500/40 animate-pulse shadow-[0_0_10px_rgba(244,63,94,0.4)]' 
-                    : 'text-slate-400 hover:text-cyan-300'
-                }`}
-                title={isListening ? t('voice_listening', '聆聽中...') : t('voice_input', '語音輸入')}
-              >
-                {isListening ? (
-                  <MicOff className="w-3.5 h-3.5 text-rose-400" />
-                ) : (
-                  <Mic className="w-3.5 h-3.5" />
-                )}
-                <span className="hidden sm:inline text-[11px]">{isListening ? t('voice_listening', '聆聽中...') : t('voice_input', '語音輸入')}</span>
-              </button>
-
-              {/* Prompt Enhancer Button (v3.5) */}
-              <button
-                type="button"
-                onClick={handleEnhancePrompt}
-                disabled={!inputText.trim() || isEnhancing || isStreaming}
-                className={`p-1.5 px-2 rounded-full glass-button transition-all flex items-center gap-1 text-xs ${
-                  inputText.trim() && !isStreaming
-                    ? 'text-cyan-300 hover:text-white border-cyan-400/30 hover:border-cyan-400/60 shadow-[0_0_10px_rgba(0,242,254,0.15)]'
-                    : 'text-slate-500 opacity-50 cursor-not-allowed'
-                }`}
-                title={
-                  temperature <= 0.3 
-                    ? t('prompt_enhance_tooltip_precise', '根據精確嚴謹模式深度擴展 Prompt 架構與約束') 
-                    : temperature >= 0.9 
-                      ? t('prompt_enhance_tooltip_creative', '根據發散創意模式激發前瞻性創新與靈感') 
-                      : t('prompt_enhance_tooltip_balanced', '結構化潤色並擴展提示詞')
-                }
-              >
-                {isEnhancing ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin text-cyan-400" />
-                ) : (
-                  <Sparkles className="w-3.5 h-3.5 text-cyan-400 animate-pulse" />
-                )}
-                <span className="hidden sm:inline text-[11px] font-semibold">
-                  {isEnhancing ? t('enhancing', '優化中...') : t('prompt_enhancer', '提示詞優化')}
-                </span>
-              </button>
-
-              {prevPromptBeforeEnhance !== null && (
+            {/* Right Strip: Thinking Toggle + Temperature Presets */}
+            <div className="flex items-center gap-1.5 shrink-0">
+              {onToggleThinking && (
                 <button
                   type="button"
-                  onClick={handleUndoEnhance}
-                  className="p-1.5 px-2 rounded-full glass-button text-amber-300 hover:text-white text-xs flex items-center gap-1 transition-all"
-                  title={t('undo_enhance_tooltip', '復原為優化前的原始提示詞')}
+                  onClick={onToggleThinking}
+                  className={`flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] border transition-colors ${
+                    enableThinking
+                      ? 'bg-white/[0.10] text-zinc-100 border-white/[0.18] font-medium'
+                      : 'bg-[#18181B] text-zinc-500 hover:text-zinc-300 border-white/[0.07]'
+                  }`}
+                  title={enableThinking ? t('thinking_on_tip', '深度思考已開啟（回覆前先推論）') : t('thinking_off_tip', '極速直答模式（關閉前置思考以獲得秒回體驗）')}
                 >
-                  <X className="w-3 h-3 text-amber-400" />
-                  <span className="text-[11px]">{t('undo_enhance', '復原')}</span>
+                  <BrainCircuit className="w-3 h-3" />
+                  <span>{t('thinking_toggle_label', '思考')}</span>
                 </button>
               )}
 
-              <div className="flex items-center gap-1.5 text-[11px] text-slate-400 font-mono ml-1">
-                <span>{inputText.length} {t('characters', '字元')}</span>
-                <span>•</span>
-                <span className="hidden md:inline">{t('dual_mode_active', '全能雙模 Tool-Calling & ReAct 已啟用')}</span>
+              {onTemperatureChange && (
+                <div className="flex items-center gap-0.5 bg-[#18181B] border border-white/[0.07] rounded-md p-0.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => onTemperatureChange(0.2)}
+                  className={`px-2 py-0.5 rounded text-[11px] transition-colors ${
+                    temperature <= 0.3
+                      ? 'bg-white/[0.10] text-zinc-100 font-medium'
+                      : 'text-zinc-500 hover:text-zinc-300'
+                  }`}
+                  title={t('reasoning_precise_desc', '低隨機度 (0.2)，適合代碼架構、數學證明、嚴格邏輯')}
+                >
+                  {t('reasoning_precise', '精確 (0.2)')}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onTemperatureChange(0.7)}
+                  className={`px-2 py-0.5 rounded text-[11px] transition-colors ${
+                    temperature > 0.3 && temperature <= 0.8
+                      ? 'bg-white/[0.10] text-zinc-100 font-medium'
+                      : 'text-zinc-500 hover:text-zinc-300'
+                  }`}
+                  title={t('reasoning_balanced_desc', '均衡隨機度 (0.7)，適合綜合問答、系統工程、文檔解析')}
+                >
+                  {t('reasoning_balanced', '標準 (0.7)')}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onTemperatureChange(1.1)}
+                  className={`px-2 py-0.5 rounded text-[11px] transition-colors ${
+                    temperature > 0.8
+                      ? 'bg-white/[0.10] text-zinc-100 font-medium'
+                      : 'text-zinc-500 hover:text-zinc-300'
+                  }`}
+                  title={t('reasoning_creative_desc', '高隨機度 (1.1)，適合頭腦風暴、靈感探索、方案發散')}
+                >
+                  {t('reasoning_creative', '創意 (1.1)')}
+                </button>
+              </div>
+              )}
+            </div>
+          </div>
+
+          {/* Inner Input Card (#18181B) */}
+          <div className="rounded-xl bg-[#18181B] border border-white/[0.08] focus-within:border-white/[0.18] transition-colors">
+            {/* Hidden File Input */}
+            <input
+              ref={fileInputRef}
+              type="file"
+              multiple
+              accept="image/*,.txt,.md,.py,.js,.ts,.json,.csv,.pdf,.html,.css"
+              className="hidden"
+              onChange={(e) => {
+                if (e.target.files && e.target.files.length > 0) {
+                  for (let i = 0; i < e.target.files.length; i++) {
+                    const file = e.target.files[i];
+                    if (file.type.startsWith('image/') || /\.(png|jpe?g|webp|gif|bmp)$/i.test(file.name)) {
+                      processImageFile(file);
+                    } else {
+                      handleFileUpload(file);
+                    }
+                  }
+                  e.target.value = '';
+                }
+              }}
+            />
+
+            {/* Uploaded File Chip */}
+            {uploadedFile && (
+              <div className="mx-3 mt-2.5 flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg bg-[#222227] border border-white/[0.09] text-xs text-zinc-200 max-w-md">
+                <div className="flex items-center gap-2 overflow-hidden">
+                  <div className="w-6 h-6 rounded-md bg-white/[0.07] flex items-center justify-center shrink-0">
+                    <FileText className="w-3.5 h-3.5 text-zinc-300" />
+                  </div>
+                  <div className="flex flex-col min-w-0">
+                    <span className="font-medium text-zinc-100 truncate">{uploadedFile.name}</span>
+                    <span className="text-[10px] text-zinc-400 font-mono truncate">
+                      {uploadedFile.path} ({t('workspace_mounted', '工作區已掛載')})
+                    </span>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setUploadedFile(null)}
+                  className="text-zinc-500 hover:text-zinc-100 p-1 rounded hover:bg-white/[0.07] transition-colors shrink-0"
+                  title={t('remove_attachment', '移除附加檔案')}
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
+
+            {/* Attached Images Thumbnail Preview Dock */}
+            {attachedImages.length > 0 && (
+              <div className="mx-3 mt-2.5 flex flex-wrap items-center gap-2 p-2 rounded-lg bg-[#222227] border border-white/[0.09]">
+                {attachedImages.map((img, idx) => (
+                  <div
+                    key={img.id}
+                    className="relative group rounded-lg overflow-hidden border border-white/[0.12] bg-black/50 w-16 h-16 shrink-0"
+                  >
+                    <img src={img.dataUrl} alt={img.name} className="w-full h-full object-cover" />
+                    <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-transparent flex flex-col justify-between p-1 opacity-90 group-hover:opacity-100 transition-opacity">
+                      <button
+                        type="button"
+                        onClick={() => removeAttachedImage(idx)}
+                        className="self-end p-0.5 rounded-full bg-zinc-900/90 hover:bg-red-500 text-white transition-colors"
+                        title={t('remove_image', '移除此圖片')}
+                      >
+                        <X className="w-2.5 h-2.5" />
+                      </button>
+                      <span className="text-[9px] text-zinc-200 truncate font-mono px-0.5" title={img.name}>
+                        {img.name}
+                      </span>
+                    </div>
+                  </div>
+                ))}
+                <div className="text-[11px] text-zinc-400 flex items-center gap-1.5 px-2 py-1 font-mono">
+                  <ImageIcon className="w-3.5 h-3.5 text-zinc-400" />
+                  <span>{t('images_loaded', '{count} 張圖片已載入').replace('{count}', String(attachedImages.length))}</span>
+                </div>
+              </div>
+            )}
+
+            <textarea
+              ref={textareaRef}
+              rows={1}
+              value={inputText}
+              onChange={handleInputResize}
+              onKeyDown={handleKeyDown}
+              onPaste={handlePaste}
+              placeholder={
+                attachedImages.length > 0
+                  ? t('placeholder_attached_images', '已附加 {count} 張圖像，按 Enter 發送進行多模態分析...').replace('{count}', String(attachedImages.length))
+                  : uploadedFile
+                    ? t('placeholder_attached_file', '已附加「{name}」，按 Enter 發送或輸入分析要求...').replace('{name}', uploadedFile.name)
+                    : t('chat_placeholder', '輸入指令、問題，或貼上截圖 / 拖曳檔案至此...')
+              }
+              disabled={isStreaming}
+              className="w-full bg-transparent px-3.5 pt-3 pb-1.5 text-sm text-zinc-100 placeholder-zinc-500 focus:outline-none resize-none max-h-80 overflow-y-auto leading-relaxed whitespace-pre-wrap selection:bg-white/20"
+            />
+
+            {/* Bottom Action Bar inside Inner Card */}
+            <div className="px-2 pb-2 pt-1 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1 min-w-0">
+                {/* Attach File (+) */}
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  disabled={isUploading || isStreaming}
+                  className="w-7 h-7 rounded-lg text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.07] transition-colors flex items-center justify-center shrink-0"
+                  title={t('upload_file', '上傳檔案')}
+                >
+                  {isUploading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />}
+                </button>
+
+                {/* Inline Model Switcher (mirrors "+ Orchestrator Model v" in the reference) */}
+                {modelConfig && (
+                  <div className="relative" ref={modelMenuRef}>
+                    <button
+                      type="button"
+                      onClick={() => setIsModelMenuOpen((prev) => !prev)}
+                      className="flex items-center gap-1.5 px-2 py-1 rounded-lg text-xs text-zinc-300 hover:text-white hover:bg-white/[0.07] transition-colors max-w-[220px]"
+                      title={t('available_models', '切換模型')}
+                    >
+                      <span
+                        className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                          modelConfig.model ? 'bg-emerald-400' : 'bg-amber-400'
+                        }`}
+                      />
+                      <span className="truncate font-medium text-[12px]">
+                        {modelConfig.model || t('no_model_selected', '未選取模型')}
+                      </span>
+                      <ChevronDown className="w-3 h-3 text-zinc-500 shrink-0" />
+                    </button>
+
+                    {isModelMenuOpen && (
+                      <div className="absolute left-0 bottom-full mb-2 w-64 bg-[#18181B] border border-white/[0.11] rounded-xl shadow-2xl py-1.5 z-50 animate-in fade-in zoom-in-95 duration-150">
+                        <div className="px-3 py-1.5 border-b border-white/[0.07] flex items-center justify-between">
+                          <span className="text-[11px] font-medium text-zinc-400 flex items-center gap-1.5">
+                            <Cpu className="w-3.5 h-3.5 text-zinc-400" />
+                            {t('available_models', '可用模型列表')}
+                          </span>
+                          {onRefreshModels && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onRefreshModels();
+                              }}
+                              disabled={isProbingModels}
+                              className="p-1 rounded-md hover:bg-white/[0.07] text-zinc-400 hover:text-zinc-100 transition-colors"
+                              title={t('refresh', '重新整理')}
+                            >
+                              <RefreshCw className={`w-3.5 h-3.5 ${isProbingModels ? 'animate-spin' : ''}`} />
+                            </button>
+                          )}
+                        </div>
+
+                        <div className="max-h-56 overflow-y-auto py-1">
+                          {isProbingModels && availableModels.length === 0 ? (
+                            <div className="px-3 py-4 text-center text-xs text-zinc-400 flex items-center justify-center gap-2">
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              <span>{t('probing_models', '探測模型中...')}</span>
+                            </div>
+                          ) : availableModels.length > 0 ? (
+                            availableModels.map((m) => {
+                              const isCurrent = m === modelConfig.model;
+                              return (
+                                <button
+                                  key={m}
+                                  type="button"
+                                  onClick={() => {
+                                    onSelectModel?.(m);
+                                    setIsModelMenuOpen(false);
+                                  }}
+                                  className={`w-full px-3 py-1.5 text-left text-xs font-mono flex items-center justify-between transition-colors ${
+                                    isCurrent
+                                      ? 'text-zinc-100 font-medium bg-white/[0.08]'
+                                      : 'text-zinc-400 hover:bg-white/[0.05] hover:text-zinc-100'
+                                  }`}
+                                >
+                                  <span className="truncate pr-2">{m}</span>
+                                  {isCurrent && <Check className="w-3.5 h-3.5 text-zinc-100 shrink-0" />}
+                                </button>
+                              );
+                            })
+                          ) : (
+                            <div className="px-3 py-3 text-center text-xs text-zinc-400">
+                              {t('no_models_detected', '尚未探測到模型')}
+                            </div>
+                          )}
+                        </div>
+
+                        {onOpenSettings && (
+                          <div className="pt-1 mt-1 border-t border-white/[0.07] px-1.5">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setIsModelMenuOpen(false);
+                                onOpenSettings('model');
+                              }}
+                              className="w-full px-2.5 py-1.5 rounded-lg text-xs font-medium text-zinc-300 hover:text-white hover:bg-white/[0.06] flex items-center justify-center gap-1.5 transition-colors"
+                            >
+                              <Settings2 className="w-3.5 h-3.5" />
+                              <span>{t('open_model_settings', '端點與引擎設定...')}</span>
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* Prompt Enhancer */}
+                <button
+                  type="button"
+                  onClick={handleEnhancePrompt}
+                  disabled={!inputText.trim() || isEnhancing || isStreaming}
+                  className={`px-2 py-1 rounded-lg transition-colors flex items-center gap-1 text-xs shrink-0 ${
+                    inputText.trim() && !isStreaming
+                      ? 'text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.07]'
+                      : 'text-zinc-600 cursor-not-allowed'
+                  }`}
+                  title={
+                    temperature <= 0.3
+                      ? t('prompt_enhance_tooltip_precise', '根據精確嚴謹模式深度擴展 Prompt 架構與約束')
+                      : temperature >= 0.9
+                        ? t('prompt_enhance_tooltip_creative', '根據發散創意模式激發前瞻性創新與靈感')
+                        : t('prompt_enhance_tooltip_balanced', '結構化潤色並擴展提示詞')
+                  }
+                >
+                  {isEnhancing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
+                  <span className="hidden sm:inline text-[11px]">
+                    {isEnhancing ? t('enhancing', '優化中...') : t('prompt_enhancer', '優化')}
+                  </span>
+                </button>
+
+                {prevPromptBeforeEnhance !== null && (
+                  <button
+                    type="button"
+                    onClick={handleUndoEnhance}
+                    className="px-2 py-1 rounded-lg text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.07] text-[11px] flex items-center gap-1 transition-colors"
+                    title={t('undo_enhance_tooltip', '復原為優化前的原始提示詞')}
+                  >
+                    <X className="w-3 h-3" />
+                    <span>{t('undo_enhance', '復原')}</span>
+                  </button>
+                )}
+              </div>
+
+              <div className="flex items-center gap-1.5 shrink-0">
+                {inputText.length > 0 && (
+                  <span className="text-[11px] font-mono text-zinc-500 px-1 hidden sm:inline">
+                    {inputText.length}
+                  </span>
+                )}
+
+                {/* Voice Input */}
+                <button
+                  type="button"
+                  onClick={toggleListening}
+                  disabled={isStreaming}
+                  className={`w-7 h-7 rounded-lg transition-colors flex items-center justify-center ${
+                    isListening
+                      ? 'bg-red-500/15 text-red-300 border border-red-500/30'
+                      : 'text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.07]'
+                  }`}
+                  title={isListening ? t('voice_listening', '聆聽中...') : t('voice_input', '語音輸入')}
+                >
+                  {isListening ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
+                </button>
+
+                {/* Primary Circular Send / Stop Button (matches the crisp white circle CTA in reference) */}
+                {isStreaming ? (
+                  <button
+                    type="button"
+                    onClick={onStopGeneration}
+                    className="w-8 h-8 rounded-full bg-zinc-100 hover:bg-white text-zinc-950 flex items-center justify-center transition-colors active:scale-95"
+                    title={t('stop_generation', '停止生成')}
+                  >
+                    <Square className="w-3.5 h-3.5 fill-current" />
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={handleSubmit}
+                    disabled={!canSend}
+                    className={`w-8 h-8 rounded-full flex items-center justify-center transition-colors ${
+                      canSend
+                        ? 'bg-zinc-100 hover:bg-white text-zinc-950 active:scale-95'
+                        : 'bg-white/[0.08] text-zinc-600 cursor-not-allowed'
+                    }`}
+                    title={t('send', '發送')}
+                  >
+                    <ArrowUp className="w-4 h-4 stroke-[2.25]" />
+                  </button>
+                )}
               </div>
             </div>
-
-            {isStreaming ? (
-              <button
-                onClick={onStopGeneration}
-                className="px-3.5 py-1.5 rounded-full bg-rose-500/20 hover:bg-rose-500/30 text-rose-300 border border-rose-500/40 text-xs font-semibold flex items-center gap-1.5 transition-all shadow-sm active:scale-95"
-              >
-                <Square className="w-3.5 h-3.5 fill-current" />
-                <span>{t('stop_generation', '停止生成')}</span>
-              </button>
-            ) : (
-              <button
-                onClick={handleSubmit}
-                disabled={!inputText.trim() && !uploadedFile && attachedImages.length === 0}
-                className={`px-4 py-1.5 rounded-full text-xs font-semibold flex items-center gap-1.5 transition-all active:scale-95 ${
-                  (inputText.trim() || uploadedFile || attachedImages.length > 0)
-                    ? 'glass-button-primary text-white'
-                    : 'bg-white/[0.04] text-slate-500 border border-white/5 cursor-not-allowed'
-                }`}
-              >
-                <Send className="w-3.5 h-3.5" />
-                <span>{t('send', '發送')}</span>
-              </button>
-            )}
           </div>
         </div>
       </div>
-
     </div>
   );
 };

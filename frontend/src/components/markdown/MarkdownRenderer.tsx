@@ -40,10 +40,10 @@ const SpoilerSpan: React.FC<{
         }
       }}
       title={revealed ? t('hide_spoiler_hint', '點擊重新隱藏防雷內容') : t('spoiler_warning', '🚨 包含暴雷劇透內容，點擊揭示')}
-      className={`relative inline-flex items-center px-2 py-0.5 my-0.5 mx-0.5 rounded-lg text-xs md:text-sm font-medium transition-all duration-300 cursor-pointer select-none group border ${
+      className={`relative inline-flex items-center px-2 py-0.5 my-0.5 mx-0.5 rounded-md text-xs md:text-sm font-medium transition-colors duration-200 cursor-pointer select-none group border ${
         revealed
-          ? 'bg-amber-500/15 text-amber-200 border-amber-500/40 shadow-[0_0_12px_rgba(245,158,11,0.2)]'
-          : 'bg-[#151926] text-transparent border-amber-500/20 hover:border-amber-400/50 hover:bg-[#1a2032] shadow-inner'
+          ? 'bg-amber-500/15 text-amber-200 border-amber-500/35'
+          : 'bg-[#141416] text-transparent border-white/[0.10] hover:border-amber-400/40 hover:bg-[#19191D]'
       }`}
     >
       {/* Blurred / Hidden content */}
@@ -503,7 +503,7 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({ content, isS
 
       {/* Streaming blinking cursor */}
       {isStreaming && (
-        <span className="inline-block w-2 h-4 ml-1 bg-cyan-400 animate-pulse align-middle rounded-sm shadow-[0_0_8px_#00f2fe]" />
+        <span className="inline-block w-1.5 h-4 ml-1 bg-zinc-300 animate-pulse align-middle rounded-sm" />
       )}
     </div>
   );

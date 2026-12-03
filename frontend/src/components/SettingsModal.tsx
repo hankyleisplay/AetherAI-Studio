@@ -510,36 +510,36 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 lg-scrim animate-fade-in">
-      <div className="w-full max-w-3xl glass-modal rounded-3xl overflow-hidden animate-in fade-in zoom-in-95 duration-200">
+      <div className="w-full max-w-3xl glass-modal rounded-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-200">
         
         {/* Modal Header */}
-        <div className="px-6 py-4 border-b border-white/10 flex items-center justify-between">
+        <div className="px-6 py-4 border-b border-white/[0.08] flex items-center justify-between">
           <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-xl bg-cyan-500/20 border border-cyan-400/40 flex items-center justify-center text-cyan-300">
+            <div className="w-8 h-8 rounded-lg bg-[#1F1F24] border border-white/[0.10] flex items-center justify-center text-zinc-200">
               <Sparkles className="w-4 h-4" />
             </div>
             <div>
-              <h3 className="text-base font-bold text-white">{t('settings_center', 'Aether AI Studio 設定中心')}</h3>
-              <p className="text-xs text-slate-400">{t('settings_sub', '自訂本地/雲端模型端點、22 大工具箱權限與社群橋接器')}</p>
+              <h3 className="text-base font-semibold text-zinc-100">{t('settings_center', 'Aether AI Studio 設定中心')}</h3>
+              <p className="text-xs text-zinc-400">{t('settings_sub', '自訂本地/雲端模型端點、22 大工具箱權限與社群橋接器')}</p>
             </div>
           </div>
 
           <button
             onClick={onClose}
-            className="p-1.5 rounded-xl hover:bg-white/10 text-slate-400 hover:text-white transition-colors"
+            className="p-1.5 rounded-lg hover:bg-white/[0.07] text-zinc-400 hover:text-zinc-100 transition-colors"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
         {/* Tab Switcher */}
-        <div className="flex border-b border-white/10 px-6 pt-2 gap-4 bg-white/[0.02]">
+        <div className="flex border-b border-white/[0.08] px-6 pt-2 gap-4 bg-[#111113]">
           <button
             onClick={() => setActiveTab('model')}
-            className={`pb-2.5 text-xs font-semibold border-b-2 transition-all flex items-center gap-1.5 ${
+            className={`pb-2.5 text-xs font-medium border-b-2 transition-colors flex items-center gap-1.5 ${
               activeTab === 'model'
-                ? 'border-cyan-400 text-cyan-300'
-                : 'border-transparent text-slate-400 hover:text-slate-200'
+                ? 'border-white text-zinc-100'
+                : 'border-transparent text-zinc-400 hover:text-zinc-200'
             }`}
           >
             <Server className="w-3.5 h-3.5" />
@@ -548,10 +548,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
           <button
             onClick={() => setActiveTab('security')}
-            className={`pb-2.5 text-xs font-semibold border-b-2 transition-all flex items-center gap-1.5 ${
+            className={`pb-2.5 text-xs font-medium border-b-2 transition-colors flex items-center gap-1.5 ${
               activeTab === 'security'
-                ? 'border-emerald-400 text-emerald-300'
-                : 'border-transparent text-slate-400 hover:text-slate-200'
+                ? 'border-white text-zinc-100'
+                : 'border-transparent text-zinc-400 hover:text-zinc-200'
             }`}
           >
             <ShieldCheck className="w-4 h-4" />
@@ -560,18 +560,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
           <button
             onClick={() => setActiveTab('tools')}
-            className={`pb-2.5 text-xs font-semibold border-b-2 transition-all flex items-center gap-1.5 ${
+            className={`pb-2.5 text-xs font-medium border-b-2 transition-colors flex items-center gap-1.5 ${
               activeTab === 'tools'
-                ? 'border-cyan-400 text-cyan-300'
-                : 'border-transparent text-slate-400 hover:text-slate-200'
+                ? 'border-white text-zinc-100'
+                : 'border-transparent text-zinc-400 hover:text-zinc-200'
             }`}
           >
-            <Wrench className="w-3.5 h-3.5 text-amber-400" />
+            <Wrench className="w-3.5 h-3.5 text-zinc-400" />
             <span>{t('tab_toolbox', '工具箱管理')}</span>
-            <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-mono ${
+            <span className={`px-1.5 py-0.2 rounded-md text-[10px] font-mono ${
               tools.filter(t => t.enabled).length > 0
-                ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/30'
-                : 'bg-rose-500/20 text-rose-300 border border-rose-500/30'
+                ? 'bg-white/[0.08] text-zinc-200 border border-white/[0.12]'
+                : 'bg-red-500/15 text-red-300 border border-red-500/30'
             }`}>
               {tools.filter(t => t.enabled).length}/{tools.length}
             </span>
@@ -579,16 +579,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
           <button
             onClick={() => setActiveTab('telegram')}
-            className={`pb-2.5 text-xs font-semibold border-b-2 transition-all flex items-center gap-1.5 ${
+            className={`pb-2.5 text-xs font-medium border-b-2 transition-colors flex items-center gap-1.5 ${
               activeTab === 'telegram'
-                ? 'border-cyan-400 text-cyan-300'
-                : 'border-transparent text-slate-400 hover:text-slate-200'
+                ? 'border-white text-zinc-100'
+                : 'border-transparent text-zinc-400 hover:text-zinc-200'
             }`}
           >
-            <Send className="w-3.5 h-3.5 text-blue-400" />
+            <Send className="w-3.5 h-3.5 text-zinc-400" />
             <span>{t('tab_telegram', 'Telegram 橋接 (Bot Bridge)')}</span>
             {telegramStatus?.enabled && (
-              <span className="w-2 h-2 rounded-full bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.8)]" />
+              <span className="w-2 h-2 rounded-full bg-emerald-400" />
             )}
           </button>
         </div>
@@ -598,7 +598,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           <div className="p-6 space-y-5 max-h-[70vh] overflow-y-auto">
             {/* Quick Presets */}
             <div>
-              <label className="text-xs font-bold text-slate-300 uppercase tracking-wider block mb-2">
+              <label className="text-xs font-medium text-zinc-300 block mb-2">
                 {t('quick_presets', '快速預設提供者 (Quick Presets)')}
               </label>
               <div className="flex flex-wrap gap-1.5">
@@ -608,16 +608,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     <button
                       key={p.id}
                       onClick={() => handleSelectPreset(p)}
-                      className={`px-3 py-1.5 rounded-xl text-xs font-medium transition-all flex items-center gap-1.5 border ${
+                      className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors flex items-center gap-1.5 border ${
                         isCurrent
-                          ? 'bg-cyan-500/25 border-cyan-400 text-cyan-200 shadow-[0_0_10px_rgba(0,242,254,0.2)] font-semibold'
-                          : 'bg-white/[0.03] border-white/10 text-slate-400 hover:text-slate-200 hover:bg-white/[0.06]'
+                          ? 'bg-white/[0.10] border-white/[0.22] text-zinc-100 font-semibold'
+                          : 'bg-[#111113] border-white/[0.08] text-zinc-400 hover:text-zinc-200 hover:bg-white/[0.05]'
                       }`}
                     >
                       {p.type === 'local' ? (
-                        <HardDrive className="w-3 h-3 text-cyan-400" />
+                        <HardDrive className="w-3 h-3 text-zinc-400" />
                       ) : (
-                        <Cloud className="w-3 h-3 text-purple-400" />
+                        <Cloud className="w-3 h-3 text-zinc-400" />
                       )}
                       <span>{p.name}</span>
                     </button>
@@ -692,15 +692,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   <select
                     value={formData.model}
                     onChange={(e) => setFormData({ ...formData, model: e.target.value })}
-                    className="w-full px-3.5 py-2.5 rounded-xl glass-input text-xs font-mono text-slate-100 bg-slate-900/80 cursor-pointer"
+                    className="w-full px-3.5 py-2.5 rounded-xl glass-input text-xs font-mono text-zinc-100 bg-[#141416] cursor-pointer"
                   >
                     {!testResult.models.includes(formData.model) && formData.model && (
-                      <option value={formData.model} className="bg-slate-900 text-cyan-300">
+                      <option value={formData.model} className="bg-[#141416] text-zinc-100">
                         {formData.model}
                       </option>
                     )}
                     {testResult.models.map((m) => (
-                      <option key={m} value={m} className="bg-slate-900 text-slate-100">
+                      <option key={m} value={m} className="bg-[#141416] text-zinc-100">
                         {m}
                       </option>
                     ))}
@@ -908,7 +908,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 type="button"
                 onClick={handleSaveModel}
                 disabled={isSaving}
-                className="px-5 py-2 rounded-xl glass-button-primary text-xs font-semibold text-white shadow-md flex items-center gap-1.5"
+                className="px-5 py-2 rounded-xl glass-button-primary text-xs font-semibold text-zinc-950 shadow-md flex items-center gap-1.5"
               >
                 {isSaving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
                 <span>{t('save_model_settings', '儲存模型設定')}</span>
@@ -1093,7 +1093,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 type="button"
                 onClick={handleSaveTelegram}
                 disabled={isSavingTelegram}
-                className="px-5 py-2 rounded-xl glass-button-primary text-xs font-semibold text-white shadow-md flex items-center gap-1.5"
+                className="px-5 py-2 rounded-xl glass-button-primary text-xs font-semibold text-zinc-950 shadow-md flex items-center gap-1.5"
               >
                 {isSavingTelegram ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
                 <span>{t('tg_save', '儲存 Telegram 設定')}</span>
@@ -1205,7 +1205,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
               {/* Action Buttons & Counter */}
               <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
-                <span className="text-xs font-mono px-2.5 py-1.5 rounded-xl bg-white/[0.04] border border-white/10 text-cyan-300">
+                <span className="text-xs font-mono px-2.5 py-1.5 rounded-lg bg-[#111113] border border-white/[0.08] text-zinc-300">
                   {tools.filter(t => t.enabled).length} / {tools.length} {t('tools_enabled_count', '已啟用')}
                 </span>
 
@@ -1213,9 +1213,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   type="button"
                   onClick={() => handleBatchToggle(true)}
                   disabled={isBatchToggling}
-                  className="px-2.5 py-1.5 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/30 text-cyan-300 text-xs font-medium transition-all flex items-center gap-1"
+                  className="px-2.5 py-1.5 rounded-lg glass-button text-xs font-medium flex items-center gap-1"
                 >
-                  <Check className="w-3 h-3" />
+                  <Check className="w-3 h-3 text-emerald-400" />
                   <span>{t('tools_all_enable', '全部啟用')}</span>
                 </button>
 
@@ -1223,7 +1223,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   type="button"
                   onClick={() => handleBatchToggle(false)}
                   disabled={isBatchToggling}
-                  className="px-2.5 py-1.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 text-rose-300 text-xs font-medium transition-all flex items-center gap-1"
+                  className="px-2.5 py-1.5 rounded-lg lg-control-danger text-xs font-medium flex items-center gap-1"
                 >
                   <X className="w-3 h-3" />
                   <span>{t('tools_all_disable', '全部停用')}</span>
@@ -1233,7 +1233,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   <button
                     type="button"
                     onClick={onRefreshTools}
-                    className="p-1.5 rounded-xl glass-button text-slate-400 hover:text-cyan-300 transition-colors"
+                    className="p-1.5 rounded-lg glass-button text-zinc-400 hover:text-zinc-100 transition-colors"
                     title={t('refresh', '重新整理')}
                   >
                     <RefreshCw className={`w-3.5 h-3.5 ${isBatchToggling ? 'animate-spin' : ''}`} />
@@ -1245,7 +1245,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             {/* Tool List Grid */}
             <div className="flex-1 overflow-y-auto pr-1 space-y-2.5 min-h-[300px]">
               {filteredTools.length === 0 ? (
-                <div className="text-center py-12 text-slate-400 text-xs">
+                <div className="text-center py-12 text-zinc-500 text-xs">
                   {t('tools_not_found', '找不到符合「{toolSearch}」的工具').replace('{toolSearch}', toolSearch)}
                 </div>
               ) : (
@@ -1256,23 +1256,23 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     return (
                       <div
                         key={tool.name}
-                        className={`p-3 rounded-2xl border transition-all flex flex-col justify-between ${
+                        className={`p-3 rounded-xl border transition-colors flex flex-col justify-between ${
                           tool.enabled
-                            ? 'bg-cyan-950/20 border-cyan-500/30 shadow-[0_0_15px_rgba(6,182,212,0.06)]'
-                            : 'bg-white/[0.02] border-white/5 opacity-60 hover:opacity-85'
+                            ? 'bg-[#141416] border-white/[0.12]'
+                            : 'bg-[#111113] border-white/[0.06] opacity-60 hover:opacity-85'
                         }`}
                       >
                         <div>
                           <div className="flex items-center justify-between gap-2 mb-1.5">
                             <div className="flex items-center gap-2 min-w-0">
-                              <div className={`w-7 h-7 rounded-lg border flex items-center justify-center shrink-0 ${meta.bg}`}>
+                              <div className="w-7 h-7 rounded-lg bg-[#1B1B1F] border border-white/[0.08] flex items-center justify-center shrink-0">
                                 {meta.icon}
                               </div>
                               <div className="min-w-0">
-                                <span className={`text-xs font-mono font-bold truncate block ${tool.enabled ? 'text-white' : 'text-slate-400'}`}>
+                                <span className={`text-xs font-mono font-semibold truncate block ${tool.enabled ? 'text-zinc-100' : 'text-zinc-400'}`}>
                                   {tool.name}
                                 </span>
-                                <span className="text-[10px] text-slate-400 block -mt-0.5">
+                                <span className="text-[10px] text-zinc-500 block -mt-0.5">
                                   {meta.category}
                                 </span>
                               </div>
@@ -1283,25 +1283,25 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                               type="button"
                               onClick={() => handleToggle(tool.name, !tool.enabled)}
                               className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
-                                tool.enabled ? 'bg-cyan-500 shadow-[0_0_10px_rgba(6,182,212,0.4)]' : 'bg-slate-700'
+                                tool.enabled ? 'bg-zinc-100' : 'bg-zinc-700'
                               }`}
                             >
                               <span
-                                className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow-lg ring-0 transition duration-200 ease-in-out ${
-                                  tool.enabled ? 'translate-x-4' : 'translate-x-0'
+                                className={`pointer-events-none inline-block h-4 w-4 transform rounded-full shadow ring-0 transition duration-200 ease-in-out ${
+                                  tool.enabled ? 'translate-x-4 bg-zinc-950' : 'translate-x-0 bg-zinc-300'
                                 }`}
                               />
                             </button>
                           </div>
 
-                          <p className="text-[11px] text-slate-300/80 line-clamp-2 leading-relaxed">
+                          <p className="text-[11px] text-zinc-400 line-clamp-2 leading-relaxed">
                             {tool.description}
                           </p>
                         </div>
 
                         {/* Badges footer */}
-                        <div className="mt-2.5 pt-2 border-t border-white/5 flex items-center justify-between text-[10px]">
-                          <span className="text-slate-400 font-mono">
+                        <div className="mt-2.5 pt-2 border-t border-white/[0.06] flex items-center justify-between text-[10px]">
+                          <span className="text-zinc-500 font-mono">
                             {Object.keys(tool.parameters || {}).length} {t('tool_params', '參數')}
                             {tool.required && tool.required.length > 0 && ` (${tool.required.length} ${t('tool_required', '必要')})`}
                           </span>
@@ -1313,8 +1313,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             )}
                             <span className={`px-1.5 py-0.5 rounded font-mono ${
                               tool.enabled
-                                ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/25'
-                                : 'bg-rose-500/15 text-rose-300 border border-rose-500/25'
+                                ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/25'
+                                : 'bg-white/[0.05] text-zinc-500 border border-white/[0.08]'
                             }`}>
                               {tool.enabled ? t('tool_authorized', '已授權') : t('tool_disabled_state', '已停用')}
                             </span>
@@ -1328,10 +1328,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </div>
 
             {/* Bottom Security / Interception Tip */}
-            <div className="p-3 rounded-xl bg-cyan-950/20 border border-cyan-500/20 text-xs text-cyan-200/90 flex items-start gap-2 shrink-0">
-              <ShieldCheck className="w-4 h-4 text-cyan-400 shrink-0 mt-0.5" />
-              <div className="text-[11px] leading-relaxed text-slate-300">
-                <span className="font-semibold text-cyan-300">{t('safety_compliance_intercept', '安全合規與精準攔截：')}</span>
+            <div className="p-3 rounded-xl bg-[#111113] border border-white/[0.08] text-xs text-zinc-300 flex items-start gap-2 shrink-0">
+              <ShieldCheck className="w-4 h-4 text-zinc-400 shrink-0 mt-0.5" />
+              <div className="text-[11px] leading-relaxed text-zinc-400">
+                <span className="font-semibold text-zinc-200">{t('safety_compliance_intercept', '安全合規與精準攔截：')}</span>
                 {t('tools_tip', '停用的工具將從模型 Schema 中移除，且 Agent 內部決策與 ReAct 引擎將全面攔截調用，並主動告知使用者該工具目前已被停用。')}
               </div>
             </div>
@@ -1412,7 +1412,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   type="button"
                   onClick={() => handleSavePin(true)}
                   disabled={isSavingPin || !pinInput.trim()}
-                  className="flex-1 py-2.5 px-4 rounded-xl bg-gradient-to-r from-emerald-500 to-cyan-500 hover:from-emerald-400 hover:to-cyan-400 text-white font-bold text-xs flex items-center justify-center gap-2 shadow-md transition-all disabled:opacity-40"
+                  className="flex-1 py-2.5 px-4 rounded-xl glass-button-primary text-xs flex items-center justify-center gap-2 transition-all disabled:opacity-40"
                 >
                   <ShieldCheck className="w-4 h-4" />
                   <span>{isSavingPin ? t('saving', '儲存中...') : pinStatus.pin_protected ? t('pin_update', '更新 PIN 碼') : t('pin_enable', '啟用外網 PIN 碼保護')}</span>

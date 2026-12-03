@@ -102,7 +102,7 @@ export const PersonaModal: React.FC<PersonaModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 lg-scrim animate-fade-in">
-      <div className="w-full max-w-lg glass-modal rounded-3xl overflow-hidden animate-in fade-in zoom-in-95 duration-200">
+      <div className="w-full max-w-lg glass-modal rounded-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-200">
         
         {/* Header */}
         <div className="px-6 py-4 border-b border-white/10 flex items-center justify-between">
@@ -285,7 +285,7 @@ export const PersonaModal: React.FC<PersonaModalProps> = ({
             <button
               type="submit"
               disabled={isSaving}
-              className="px-5 py-2 rounded-xl glass-button-primary text-xs font-semibold text-white shadow-md flex items-center gap-1.5 active:scale-95"
+              className="px-5 py-2 rounded-xl glass-button-primary text-xs font-semibold text-zinc-950 shadow-md flex items-center gap-1.5 active:scale-95"
             >
               <Plus className="w-3.5 h-3.5" />
               <span>{t('create_agent_btn', '建立專案代理角色')}</span>

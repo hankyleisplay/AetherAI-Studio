@@ -49,21 +49,21 @@ export const PinLockModal: React.FC<PinLockModalProps> = ({ isOpen, onSuccess, s
 
   if (setupRequired) {
     return (
-      <div className="fixed inset-0 z-[100] flex items-center justify-center lg-scrim bg-[#04061a]/80 p-4 animate-fade-in">
-        <div className="w-full max-w-sm rounded-3xl glass-modal p-6 md:p-8 text-center animate-in fade-in zoom-in-95">
-          <div className="w-16 h-16 mx-auto mb-4 rounded-2xl glass-panel flex items-center justify-center">
-            <MonitorSmartphone className="w-8 h-8 text-amber-300" />
+      <div className="fixed inset-0 z-[100] flex items-center justify-center lg-scrim p-4 animate-fade-in">
+        <div className="w-full max-w-sm rounded-2xl glass-modal p-6 md:p-8 text-center animate-in fade-in zoom-in-95">
+          <div className="w-14 h-14 mx-auto mb-4 rounded-xl bg-[#1F1F24] border border-white/[0.10] flex items-center justify-center">
+            <MonitorSmartphone className="w-7 h-7 text-amber-300" />
           </div>
-          <h2 className="text-lg font-bold text-white mb-2">
+          <h2 className="text-lg font-semibold text-zinc-100 mb-2">
             {t('remote_setup_title', '遠端存取尚未開啟')}
           </h2>
-          <p className="text-sm text-slate-300 leading-relaxed">
+          <p className="text-sm text-zinc-400 leading-relaxed">
             {t('remote_setup_desc', '為了安全，從其他裝置連線前必須先設定 PIN 碼。請在執行 Aether AI Studio 的主機電腦上開啟「設定 → 外網安全」設定 PIN，然後重新整理此頁面。')}
           </p>
           <button
             type="button"
             onClick={() => window.location.reload()}
-            className="mt-6 w-full py-3 px-4 rounded-full glass-button text-white font-semibold text-xs"
+            className="mt-6 w-full py-2.5 px-4 rounded-lg glass-button-primary text-xs"
           >
             {t('remote_setup_reload', '我已設定，重新整理')}
           </button>
@@ -73,10 +73,10 @@ export const PinLockModal: React.FC<PinLockModalProps> = ({ isOpen, onSuccess, s
   }
 
   return (
-    <div className="fixed inset-0 z-[100] flex items-center justify-center lg-scrim bg-[#04061a]/80 p-4 animate-fade-in">
-      <div className="w-full max-w-sm rounded-3xl glass-modal p-6 md:p-8 text-center animate-in fade-in zoom-in-95">
-        <div className="w-16 h-16 mx-auto mb-4 rounded-2xl bg-gradient-to-tr from-cyan-500/20 to-indigo-600/30 border border-cyan-400/40 flex items-center justify-center text-cyan-300 shadow-inner">
-          <Lock className="w-8 h-8 text-cyan-400 animate-pulse" />
+    <div className="fixed inset-0 z-[100] flex items-center justify-center lg-scrim p-4 animate-fade-in">
+      <div className="w-full max-w-sm rounded-2xl glass-modal p-6 md:p-8 text-center animate-in fade-in zoom-in-95">
+        <div className="w-14 h-14 mx-auto mb-4 rounded-xl bg-[#1F1F24] border border-white/[0.10] flex items-center justify-center text-zinc-200">
+          <Lock className="w-7 h-7 text-zinc-200" />
         </div>
 
         <h2 className="text-lg font-bold text-white mb-1">

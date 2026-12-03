@@ -1,20 +1,65 @@
 import { useI18n } from '../../i18n/I18nContext';
 import React, { useState } from 'react';
-import { 
-  Copy, 
-  Check, 
-  Download, 
-  ChevronDown, 
-  ChevronUp, 
-  Terminal, 
-  FileCode, 
-  Code2,
+import {
+  Copy,
+  Check,
+  Download,
+  ChevronDown,
+  ChevronUp,
+  Terminal,
   Sparkles
 } from 'lucide-react';
 import { highlightLine, normalizeLanguage } from './syntaxHighlighter';
 import { MermaidRenderer } from './MermaidRenderer';
 import { CanvasPreviewModal } from '../CanvasPreviewModal';
 import { copyText } from '../../utils/clipboard';
+
+const SHELL_LANGS = new Set([
+  'powershell',
+  'ps1',
+  'pwsh',
+  'bash',
+  'sh',
+  'shell',
+  'zsh',
+  'cmd',
+  'bat',
+  'batch',
+  'dos',
+  'console',
+  'terminal'
+]);
+
+const PS_LANGS = new Set(['powershell', 'ps1', 'pwsh']);
+
+function extractRunnableCommand(rawCode: string, langKey: string): string {
+  const isPs = PS_LANGS.has(langKey);
+  const rawLines = rawCode.replace(/\r\n/g, '\n').split('\n');
+  const cleaned: string[] = [];
+
+  for (const line of rawLines) {
+    let trimmed = line.trim();
+    if (!trimmed) continue;
+    // Drop standalone comments when preparing runnable command
+    if (isPs || ['bash', 'sh', 'shell', 'zsh'].includes(langKey)) {
+      if (trimmed.startsWith('#')) continue;
+    } else if (['cmd', 'bat', 'batch', 'dos'].includes(langKey)) {
+      if (/^(rem\s|::)/i.test(trimmed)) continue;
+    }
+    // Strip interactive prompt prefixes like "$ ", "PS> ", "PS C:\...> ", "> "
+    trimmed = trimmed
+      .replace(/^PS(?:\s+[^>\r\n]+)?\s*>\s*/i, '')
+      .replace(/^\$\s+/, '')
+      .replace(/^>\s+/, '')
+      .trim();
+    if (trimmed) {
+      cleaned.push(trimmed);
+    }
+  }
+
+  if (cleaned.length === 0) return rawCode.trim();
+  return isPs ? cleaned.join('\n') : cleaned.join(' && ');
+}
 
 interface CodeBlockProps {
   lang: string;
@@ -28,6 +73,7 @@ export const CodeBlock: React.FC<CodeBlockProps> = ({ lang, code, isStreaming = 
   const [isExpanded, setIsExpanded] = useState(false);
   const [isCanvasOpen, setIsCanvasOpen] = useState(false);
 
+  const rawLangLower = (lang || '').trim().toLowerCase();
   const normLang = normalizeLanguage(lang);
 
   // If this is a Mermaid diagram, render the Mermaid interactive viewer!
@@ -40,6 +86,11 @@ export const CodeBlock: React.FC<CodeBlockProps> = ({ lang, code, isStreaming = 
   // Keep code expanded while streaming or if code is under 60 lines
   const isLongCode = lineCount > 60 && !isStreaming;
   const displayedLines = isLongCode && !isExpanded ? lines.slice(0, 45) : lines;
+
+  const isRunnableTerminal =
+    !isStreaming &&
+    code.trim().length > 0 &&
+    (SHELL_LANGS.has(rawLangLower) || SHELL_LANGS.has(normLang));
 
   const isCanvasCompatible = React.useMemo(() => {
     const trimmed = code.trim();
@@ -58,6 +109,20 @@ export const CodeBlock: React.FC<CodeBlockProps> = ({ lang, code, isStreaming = 
     copyText(code);
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
+  };
+
+  const handleRunInTerminal = () => {
+    const effectiveLang = SHELL_LANGS.has(rawLangLower) ? rawLangLower : normLang;
+    const command = extractRunnableCommand(code, effectiveLang);
+    if (!command) return;
+    window.dispatchEvent(
+      new CustomEvent('aether:run-terminal', {
+        detail: {
+          command,
+          shell: PS_LANGS.has(effectiveLang) ? 'powershell' : undefined
+        }
+      })
+    );
   };
 
   const handleDownload = () => {
@@ -109,40 +174,51 @@ export const CodeBlock: React.FC<CodeBlockProps> = ({ lang, code, isStreaming = 
   };
 
   return (
-    <div className="my-4 rounded-2xl overflow-hidden glass-card border border-white/15 shadow-2xl backdrop-blur-xl">
+    <div className="my-3.5 rounded-xl overflow-hidden bg-[#111113] border border-white/[0.09]">
       {/* Code Header Bar */}
-      <div className="px-4 py-2 bg-white/[0.05] border-b border-white/[0.08] flex items-center justify-between">
+      <div className="px-3.5 py-2 bg-[#161619] border-b border-white/[0.07] flex items-center justify-between">
         <div className="flex items-center gap-2">
-          <span className={`px-2.5 py-0.5 rounded-lg text-[10px] font-mono font-bold uppercase tracking-wider border ${getLanguageBadgeColor(normLang)}`}>
+          <span className={`px-2 py-0.5 rounded-md text-[10px] font-mono font-semibold uppercase tracking-wider border ${getLanguageBadgeColor(normLang)}`}>
             {normLang || 'CODE'}
           </span>
-          <span className="text-[11px] font-mono text-slate-400">
+          <span className="text-[11px] font-mono text-zinc-500">
             {t('code_stats', '{lines} 行 • {chars} 字元').replace('{lines}', String(lineCount)).replace('{chars}', String(code.length))}
           </span>
         </div>
 
         {/* Action Controls */}
         <div className="flex items-center gap-1.5">
+          {isRunnableTerminal && (
+            <button
+              type="button"
+              onClick={handleRunInTerminal}
+              className="px-2.5 py-1 rounded-md bg-white/[0.08] hover:bg-white/[0.14] border border-white/[0.12] text-zinc-200 hover:text-white transition-colors flex items-center gap-1.5"
+              title={t('run_in_terminal_tooltip', '自動開啟終端機並執行此指令')}
+            >
+              <Terminal className="w-3.5 h-3.5 text-emerald-400" />
+              <span className="text-[11px] font-medium">{t('run_in_terminal', '在終端機執行')}</span>
+            </button>
+          )}
           {isCanvasCompatible && (
             <button
               onClick={() => setIsCanvasOpen(true)}
-              className="px-2.5 py-1 rounded-lg bg-gradient-to-r from-cyan-500/20 via-indigo-500/20 to-purple-500/20 hover:from-cyan-500/30 hover:to-indigo-500/30 border border-cyan-400/40 text-cyan-300 hover:text-white transition-all flex items-center gap-1.5 shadow-[0_0_12px_rgba(0,242,254,0.2)]"
+              className="px-2.5 py-1 rounded-md bg-white/[0.08] hover:bg-white/[0.14] border border-white/[0.12] text-zinc-200 hover:text-white transition-colors flex items-center gap-1.5"
               title={t('live_canvas_tooltip', '在安全沙盒中即時預覽互動畫布與組件')}
             >
-              <Sparkles className="w-3.5 h-3.5 text-cyan-400 animate-pulse" />
-              <span className="text-[11px] font-semibold">{t('live_canvas', '即時畫布')}</span>
+              <Sparkles className="w-3.5 h-3.5 text-zinc-300" />
+              <span className="text-[11px] font-medium">{t('live_canvas', '即時畫布')}</span>
             </button>
           )}
           <button
             onClick={handleDownload}
-            className="p-1.5 rounded-lg glass-button text-slate-400 hover:text-cyan-300 transition-colors"
+            className="p-1.5 rounded-md glass-button text-zinc-400 hover:text-zinc-100 transition-colors"
             title={t('download_code', '下載代碼檔案')}
           >
             <Download className="w-3.5 h-3.5" />
           </button>
           <button
             onClick={handleCopy}
-            className="px-2.5 py-1 rounded-lg glass-button text-xs font-semibold text-slate-300 hover:text-cyan-300 transition-all flex items-center gap-1.5"
+            className="px-2.5 py-1 rounded-md glass-button text-xs font-medium text-zinc-300 hover:text-zinc-100 transition-colors flex items-center gap-1.5"
             title={t('copy_code', '複製程式碼')}
           >
             {copied ? (

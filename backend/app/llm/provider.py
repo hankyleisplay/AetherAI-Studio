@@ -18,8 +18,11 @@ class ModelConfig(BaseModel):
     temperature: float = 0.7
     max_tokens: int = 8192
     context_window: int = 16384
+    think: Optional[bool] = None
 
 OLLAMA_KEEP_ALIVE = "30m"
+_OLLAMA_BASE_CACHE: Dict[str, tuple] = {}
+OLLAMA_BASE_CACHE_TTL = 30.0
 
 # Short-lived probe results, shared so concurrent model-list requests cost one round trip.
 PROBE_TTL_OK = 8.0
@@ -595,23 +598,31 @@ class UnifiedLLMClient:
             # the next message pays a full multi-second reload from disk.
             "keep_alive": OLLAMA_KEEP_ALIVE
         }
+        if self.config.think is not None:
+            payload["think"] = bool(self.config.think)
         if tools:
             # Ollama accepts tools schema directly in recent versions
             payload["tools"] = tools
 
         timeout = httpx.Timeout(180.0, connect=10.0)
         async with httpx.AsyncClient(timeout=timeout, **direct_connection_kwargs(self.config.base_url)) as client:
-            # Find the address Ollama answers on (configured one first, then OLLAMA_HOST); a quick check costs
-            # about a millisecond locally and gives a clear message instead of a bare connection error
+            # Reuse recently verified base URL to skip an extra /api/version round-trip per message
+            cache_key = (self.config.base_url or "").strip().rstrip("/")
+            now = time.time()
+            cached_base = _OLLAMA_BASE_CACHE.get(cache_key)
             url = ""
             last_err = ""
-            for base in ollama_base_candidates(self.config.base_url):
-                try:
-                    await client.get(f"{base}/api/version", timeout=httpx.Timeout(5.0, connect=3.0))
-                    url = f"{base}/api/chat"
-                    break
-                except httpx.TransportError as e:
-                    last_err = str(e) or type(e).__name__
+            if cached_base and cached_base[0] > now:
+                url = f"{cached_base[1]}/api/chat"
+            else:
+                for base in ollama_base_candidates(self.config.base_url):
+                    try:
+                        await client.get(f"{base}/api/version", timeout=httpx.Timeout(5.0, connect=3.0))
+                        _OLLAMA_BASE_CACHE[cache_key] = (time.time() + OLLAMA_BASE_CACHE_TTL, base)
+                        url = f"{base}/api/chat"
+                        break
+                    except httpx.TransportError as e:
+                        last_err = str(e) or type(e).__name__
             if not url:
                 yield LLMResponseChunk(type="error", content=ollama_unreachable_message(self.config.base_url, last_err))
                 return
@@ -713,8 +724,9 @@ class UnifiedLLMClient:
                         fallback_options["num_predict"] = min(options.get("num_predict", 2048), 2048)
 
                         payload_retry = {**payload, "options": fallback_options}
+                        payload_retry.pop("think", None)
                         
-                        # Retry 1: Safe context footprint
+                        # Retry 1: Safe context footprint (and stripped `think` in case older Ollama rejects it)
                         try:
                             async with client.stream("POST", url, json=payload_retry) as retry_resp:
                                 if retry_resp.status_code == 200:
@@ -758,6 +770,7 @@ class UnifiedLLMClient:
                     return
 
             except Exception as e:
+                _OLLAMA_BASE_CACHE.pop((self.config.base_url or "").strip().rstrip("/"), None)
                 yield LLMResponseChunk(type="error", content=f"Ollama stream error: {str(e)}")
 
     async def _stream_anthropic(

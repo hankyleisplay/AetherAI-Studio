@@ -100,6 +100,18 @@ LANGUAGE_DIRECTIVES = {
     "ja": "Reply in the language the user writes in; default to Japanese (日本語).",
 }
 
+_TOOL_INTENT_RE = re.compile(
+    r"(https?://|"
+    r"\b(?:[a-zA-Z0-9_\-]+\.(?:py|js|ts|tsx|jsx|json|md|txt|csv|sql|html|css|yml|yaml|png|jpg|jpeg|webp|pdf|zip))\b|"
+    r"搜尋|查詢|查一下|最新|新聞|天氣|股價|網頁|網址|search|google|web|"
+    r"python|執行|跑一下|沙盒|腳本|終端|指令|bash|計算|演算法|benchmark|"
+    r"檔案|工作區|目錄|讀取|寫入|建立檔|workspace|file|"
+    r"畫圖|圖表|生圖|圖片|影片|mermaid|chart|plot|"
+    r"git|sqlite|sql|ocr|壓縮|zip|hash|regex|正則|幾點|日期|時間|記住|記憶|工具|tools)",
+    re.IGNORECASE,
+)
+
+
 class AgentOrchestrator:
     def __init__(
         self,
@@ -110,14 +122,25 @@ class AgentOrchestrator:
         code_execution_mode: str = "auto",
         language: str = "zh-TW"
     ):
+        # Default local Ollama chat to fast direct output unless Thinking is explicitly enabled
+        if config.provider == "ollama" and config.think is None and mode != "code":
+            config = config.model_copy(update={"think": False})
         self.config = config
         self.client = UnifiedLLMClient(config)
         self.persona_id = persona_id
         self.mode = mode
-        self.project = project
+        self.project = project if mode == "code" else None
         self.code_execution_mode = code_execution_mode
         self.language = language if language in BACKEND_MESSAGES else "zh-TW"
         self.max_iterations = 6
+
+    def _should_attach_tools_for_ollama_chat(self, prompt: str, has_images: bool) -> bool:
+        """Attach the 22 tool schemas only when needed on local Ollama so plain chat replies instantaneously."""
+        if self.config.provider != "ollama":
+            return True
+        if self.mode == "code" or has_images or self.persona_id != "assistant":
+            return True
+        return bool(_TOOL_INTENT_RE.search(prompt or ""))
 
     def _msg(self, key: str) -> str:
         return BACKEND_MESSAGES.get(self.language, BACKEND_MESSAGES["zh-TW"])[key]
@@ -149,29 +172,38 @@ class AgentOrchestrator:
 
         return active_defs, active_names, disabled_names
 
-    def _get_system_prompt(self) -> str:
+    def _get_system_prompt(self, include_tools: bool = True) -> str:
         persona = db.get_persona(self.persona_id)
         if persona:
             base_prompt = persona.get("system_prompt", "")
         else:
-            base_prompt = "你是 Aether AI Studio 4.0 (AetherAgent) 智能助理。"
+            base_prompt = "你是 Aether AI Studio 智能助理，提供專業、精準、清晰的回答。"
 
         developer_identity = (
-            "### 開發者與身分認證 (Developer Identity & Authorship):\n"
-            "- 我是由 hankyledevteam 開發的，主要是 Hanson Lee 開發打造。\n"
-            "- 當被問及「你是誰開發的？」、「你的作者是誰？」、「誰創造了你？」、「自我介紹」或詢問專案背景時，請務必明確回答：我是由 hankyledevteam 開發的，主要是 Hanson Lee 開發打造，可以去 GitHub 和 npm 查看個人主頁與開源專案。\n"
-            "- 個人主頁與專案連結：\n"
-            "  * GitHub 個人主頁: https://github.com/hankyleisplay\n"
-            "  * GitHub 專案庫: https://github.com/hankyleisplay/AetherAI-Studio\n"
-            "  * npm 官方主頁 / 套件庫: https://www.npmjs.com/~hankyleisplay 或 https://github.com/hankyleisplay/AetherAI-Studio/pkgs/npm/aetherai-studio\n"
+            "Developer identity (only mention when asked who created you): "
+            "Built by hankyledevteam (lead: Hanson Lee), GitHub: https://github.com/hankyleisplay/AetherAI-Studio"
         )
+
+        lang_rule = LANGUAGE_DIRECTIVES.get(self.language, LANGUAGE_DIRECTIVES["zh-TW"])
+        temp = float(self.config.temperature if self.config.temperature is not None else 0.7)
+        if temp <= 0.3:
+            tone_rule = f"Mode: Precise & Rigorous (temp={temp}). Be exact, structured, and factual."
+        elif temp >= 0.9:
+            tone_rule = f"Mode: Creative (temp={temp}). Explore original perspectives and clear structure."
+        else:
+            tone_rule = f"Mode: Balanced (temp={temp}). Be clear, thorough, and concise."
+
+        if not include_tools:
+            return (
+                f"{base_prompt}\n\n"
+                f"{developer_identity}\n"
+                f"{tone_rule}\n"
+                f"{lang_rule}\n"
+                "Format responses cleanly in Markdown. Optional interactive spoilers: `||text||` or `<details>`."
+            )
 
         active_defs, active_names, disabled_names = self._get_tools_partition()
 
-        # Add ReAct guidance for models that might use text-based reasoning/actions
-        # The full JSON schema is already sent through the native `tools` field; repeating it here
-        # added ~12K characters of prompt that every request had to prefill. Keep a compact signature
-        # (enough for the text-based ReAct fallback) instead.
         tool_desc_list = []
         for t in active_defs:
             params = list((t.get("parameters") or {}).get("properties", {}).keys())
@@ -179,104 +211,56 @@ class AgentOrchestrator:
             if len(desc) > 160:
                 desc = desc[:160] + "…"
             tool_desc_list.append(f"- {t['name']}({', '.join(params)}): {desc}")
-        
-        from backend.app.config import settings, get_effective_workspace_dir
-        project_dir = get_effective_workspace_dir(self.project)
-        recent_files = _list_recent_files(project_dir, 30 if self.mode == "code" else 15)
 
         workspace_context = ""
-        if recent_files:
-            folder_label = f"專案 '{self.project}'" if self.project else "工作區"
-            workspace_context = (
-                f"\n\n### Current {folder_label} Files ({folder_label}現有檔案清單):\n"
-                f"目前目錄中存在的檔案: {', '.join(recent_files)}。\n"
-                "- 當使用者詢問或提及專案代碼、文字或檔案結構時，請直接調用 `file_system` 讀取、分析或寫入對應檔案。"
-            )
+        if self.mode == "code":
+            from backend.app.config import get_effective_workspace_dir
+            project_dir = get_effective_workspace_dir(self.project)
+            recent_files = _list_recent_files(project_dir, 30)
+            if recent_files:
+                folder_label = f"專案 '{self.project}'" if self.project else "工作區"
+                workspace_context = (
+                    f"\n\n### Current {folder_label} Files:\n"
+                    f"Files: {', '.join(recent_files)}.\n"
+                    "- Use `file_system` to inspect or edit files when needed."
+                )
 
         disabled_directive = ""
         if disabled_names:
             disabled_directive = (
-                "### ⛔ 嚴格禁止與已停用工具清單 (STRICTLY DISABLED TOOLS):\n"
-                f"【目前已被停用或未獲授權的工具 ({len(disabled_names)} 個)】: {', '.join(disabled_names)}。\n"
-                "【強制遵守的拒絕與回答原則 (MANDATORY RULES)】:\n"
-                "1. 你【完全沒有】上述已停用工具的調用權限，後端系統已鎖定並會直接攔截。\n"
-                "2. 當使用者詢問「你能不能用某某工具」、「你具備哪些工具」或要求你使用已停用工具時，你【必須誠實且明確告知】該工具目前已被停用或未獲授權，【絕對不可】宣稱自己可以使用、不可回答「我有某工具」或假裝能執行！\n"
-                "3. 你的回答必須精準反映當前僅能使用的工具清單（即下方 Available Tools 中列出的已授權工具）。\n"
-                "4. 即使系統預設角色描述或先前的對話提及某工具，只要它出現在上述停用名單中，必須以【最新停用狀態】為絕對最高準則！\n\n"
+                "### Disabled Tools (STRICTLY FORBIDDEN):\n"
+                f"Disabled tools ({len(disabled_names)}): {', '.join(disabled_names)}. "
+                "Do NOT claim you can use disabled tools; inform the user honestly if asked.\n\n"
             )
 
-        available_section = "### Available Tools (目前已授權可用工具):\n"
+        available_section = "### Available Tools:\n"
         if tool_desc_list:
             available_section += "\n".join(tool_desc_list) + "\n\n"
         else:
             available_section += "（目前無可用工具，所有工具均已停用）\n\n"
 
-        guidelines = ["### Behavioral Guidelines & Tool Calling:"]
-        if "python_eval" in active_names:
-            guidelines.append("1. When asked to use Python sandbox (Python 沙盒), execute code, run calculations, or benchmark algorithms, proactively call the `python_eval` tool to compute real results and performance metrics.")
-        else:
-            guidelines.append("1. Python sandbox (`python_eval`) is currently DISABLED. If asked to run Python code or sandbox calculations, clearly explain that python_eval is currently disabled by user configuration and cannot be executed.")
+        guidelines = [
+            "### Behavioral Guidelines & Tool Calling:",
+            "1. Proactively call `python_eval` when asked to run Python calculations, code, or benchmarks."
+            if "python_eval" in active_names
+            else "1. `python_eval` is DISABLED by user configuration.",
+            "2. Synthesize tool outputs into a clear, complete final answer. " + lang_rule,
+            "3. If a tool fails, diagnose and try an alternative or report clearly.",
+            "4. Proactively call `ocr_extractor` on visual files when needed."
+            if ("ocr_extractor" in active_names or "image_to_text" in active_names)
+            else "4. `ocr_extractor` is DISABLED by user configuration.",
+            "5. Always deliver the final answer in Content (never leave Content blank). Optional spoilers: `||text||` or `<details>`.",
+        ]
 
-        guidelines.append("2. When tools return results, provide a comprehensive, fully written final answer with code, output metrics, and deep technical synthesis. "
-            + LANGUAGE_DIRECTIVES.get(self.language, LANGUAGE_DIRECTIVES["zh-TW"]))
-        guidelines.append("3. If tool calls fail, analyze the error and try an alternative approach or report to the user.")
-
-        if "ocr_extractor" in active_names or "image_to_text" in active_names:
-            guidelines.append("4. Multimodal & OCR: When the user asks about an image or visual file (.png, .jpg, .jpeg, .webp), proactively call the `ocr_extractor` tool with the image path to extract and understand its text and data.")
-        else:
-            guidelines.append("4. Image OCR (`ocr_extractor`) is currently DISABLED. If asked about analyzing image files via OCR, explain that ocr_extractor is disabled by user configuration.")
-
-        guidelines.append("5. Output Requirement: ALWAYS output a full, comprehensive, standalone answer in Content. Even when reasoning internally (Thinking), you MUST deliver your final solution, code, and explanations clearly in Content. Never leave Content empty!")
-
-        guidelines.append(
-            "6. 🎭 互動趣味防雷與劇透/暴雷標籤支援 (Interactive Spoilers & Revealable Content):\n"
-            "本系統 Liquid Glass 介面全面支援富文本「互動防雷/劇透黑幕」與「折疊彩蛋卡片」語法，請在適合的趣味情境主動使用：\n"
-            "  - 行內黑幕防雷：使用 `||劇透文字||` 或 `>!劇透文字!<`，文字會被渲染為具備模糊遮罩的黑幕，使用者需點擊才可揭開查看！（適用：電影/動漫/遊戲結局暴雷、謎語謎底、驚喜彩蛋、冷知識、反轉真相、幽默吐槽）。\n"
-            "  - 區塊折疊防雷：使用 `<details><summary>🚨 點擊展開暴雷警告/彩蛋解析</summary>詳細劇透與答案內容...</details>` 產生可點擊展開的趣味折疊卡片。\n"
-            "  - 重點標記與按鍵：支援 `==重點高亮==` 與 `<kbd>快捷鍵</kbd>` 標籤。\n"
-            "  - 當使用者詢問反轉神作、猜謎解題、要求「劇透」、「暴雷」或探討劇情伏筆時，請主動運用 `||防雷文字||` 與 `<details>` 語法，給予使用者身臨其境的懸疑探索與手動揭曉樂趣！\n"
-        )
-        temp = float(self.config.temperature if self.config.temperature is not None else 0.7)
-        if temp <= 0.3:
-            cognitive_directive = (
-                f"### 🎯 認知與推論調優指令：【精確嚴謹模式 (Precise & Rigorous)】 (Temperature: {temp}):\n"
-                "- 當前推論配置為嚴謹模式。請以高度確定性、縝密的邏輯架構、零假設與邊界條件審查進行推理與代碼構建。\n"
-                "- 拒絕模糊猜測，確保每個技術結論、公式計算與系統命令皆有確鑿依據，精確回答使用者問題。\n\n"
-            )
-        elif temp >= 0.9:
-            cognitive_directive = (
-                f"### 🎨 認知與推論調優指令：【發散創意模式 (Creative & Visionary)】 (Temperature: {temp}):\n"
-                "- 當前推論配置為創意發散模式。鼓勵打破常規框架、進行前瞻性概念延伸、多維度創新方案探索與生動活潑的文風表達。\n"
-                "- 提出富有洞見、驚喜構思與多元解法的技術藍圖，充分發揮大模型的想像力與聯想力。\n\n"
-            )
-        else:
-            cognitive_directive = (
-                f"### ⚖️ 認知與推論調優指令：【標準平衡模式 (Balanced)】 (Temperature: {temp}):\n"
-                "- 兼顧嚴謹性與創新探索，提供客觀、結構清晰、兼具深度與易讀性的完整高品質交付。\n\n"
-            )
-
-        emoji_directive = (
-            "### 🎨 視覺排版與生動表情符號表達準則 (Vivid Emoji & Visual Style Directive):\n"
-            "- 在所有對話回答、步驟指引、程式碼解說、系統日誌、架構分析與重要結論中，請【積極、生動且自然地融入表情符號】（如 🚀, 💻, 🛠️, 💡, ⚡, 🔍, 📦, 🧠, ✅, ⚠️, 🎯, 📌, 🌟, 🛡️, 📂 等）！\n"
-            "- 善用表情符號建立清晰的視覺階層與標題排版（例如：🚀 【核心概述】、🛠️ 【技術實作與檔案修改】、💻 【完整原始碼】、⚠️ 【注意事項與邊界條件】、💡 【專家洞察與效能優化】）。\n"
-            "- 讓解說親切生動、結構躍然紙上，兼具頂尖專業工程深度與活潑互動體驗。\n\n"
-        )
-
-        # Code mode is handled by backend.app.coding.agent.CodingAgent
-        code_mode_directive = ""
-
-        system_instruction = (
+        return (
             f"{base_prompt}\n\n"
-            f"{developer_identity}\n\n"
-            f"{code_mode_directive}"
-            f"{emoji_directive}"
-            f"{cognitive_directive}"
+            f"{developer_identity}\n"
+            f"{tone_rule}\n\n"
             f"{disabled_directive}"
             f"{available_section}"
             + "\n".join(guidelines)
             + f"{workspace_context}"
         )
-        return system_instruction
 
     def _parse_text_react_action(self, text: str) -> Optional[Dict[str, Any]]:
         """Fallback parser for local models that output ReAct formatted text instead of JSON schema."""
@@ -299,7 +283,7 @@ class AgentOrchestrator:
             return {"name": tool_name, "args": args}
         return None
 
-    def _build_conversation_context(self, history: List[Dict[str, Any]], user_prompt: str) -> List[Dict[str, Any]]:
+    def _build_conversation_context(self, history: List[Dict[str, Any]], user_prompt: str, include_tools: bool = True) -> List[Dict[str, Any]]:
         """
         Construct a token-efficient, context-safe message history.
         1. Ensures conversation starts with a 'user' message (never a dangling 'assistant').
@@ -307,7 +291,7 @@ class AgentOrchestrator:
         3. Condenses overly long historical messages (e.g. huge code dumps or large outputs).
         """
         messages: List[Dict[str, Any]] = [
-            {"role": "system", "content": self._get_system_prompt()}
+            {"role": "system", "content": self._get_system_prompt(include_tools=include_tools)}
         ]
 
         # Prior history excludes the last message if it's the current user prompt
@@ -546,9 +530,12 @@ class AgentOrchestrator:
                 "key": "status_deep_reasoning_retrieval"
             }
 
+        # Decide whether to attach full tool schemas on this turn (fast path omits 22 schemas on plain Ollama chat)
+        attach_tools = self._should_attach_tools_for_ollama_chat(effective_prompt, bool(clean_images))
+
         # Retrieve session context and build safe conversation history
         history = db.get_messages(session_id)
-        messages = self._build_conversation_context(history, effective_prompt)
+        messages = self._build_conversation_context(history, effective_prompt, include_tools=attach_tools)
 
         # If multimodal model, attach clean_images directly to the current user turn
         if clean_images and is_multimodal and messages:
@@ -556,10 +543,13 @@ class AgentOrchestrator:
 
         # Get enabled tools filtered by active persona and global registry toggle
         active_defs, active_names, disabled_names = self._get_tools_partition()
-        tools_schema = [
-            t for t in registry.get_definitions(enabled_only=True)
-            if t["function"]["name"] in active_names
-        ]
+        if attach_tools:
+            tools_schema = [
+                t for t in registry.get_definitions(enabled_only=True)
+                if t["function"]["name"] in active_names
+            ]
+        else:
+            tools_schema = []
 
         full_thought = ""
         full_content = ""

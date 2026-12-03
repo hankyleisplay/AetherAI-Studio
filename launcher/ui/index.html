@@ -11,52 +11,43 @@
 </head>
 <body>
   <div class="launcher-container" id="launcher-container">
-    <!-- Liquid Glass backdrop: the panels blur and saturate these light blobs -->
-    <div class="lg-aurora" aria-hidden="true">
-      <span class="lg-blob blob-1"></span>
-      <span class="lg-blob blob-2"></span>
-      <span class="lg-blob blob-3"></span>
-      <span class="lg-blob blob-4"></span>
-    </div>
-
     <!-- Top Brand Header with Custom Language Dropdown -->
     <header class="launcher-header">
       <div class="logo-area">
-        <div class="logo-glow"></div>
-        <div class="logo-badge lg-surface"><img src="icon.png" alt="Aether" /></div>
+        <div class="logo-badge"><img src="icon.png" alt="Aether" /></div>
         <div class="header-titles">
-          <h1>AETHER AI STUDIO <span id="app-version-badge"></span></h1>
-          <p class="subtitle" data-i18n="app_subtitle">次世代獨立原生桌面代理系統 • 官方正式版 (Tauri + Rust)</p>
+          <h1>Aether AI Studio <span id="app-version-badge"></span></h1>
+          <p class="subtitle" data-i18n="app_subtitle">桌面代理運行環境 • Tauri + Rust</p>
         </div>
       </div>
 
       <!-- Custom Styled Dropdown Menu -->
       <div class="custom-dropdown" id="lang-dropdown">
-        <button type="button" class="dropdown-trigger lg-control lg-blur" id="lang-dropdown-trigger" aria-haspopup="listbox" aria-expanded="false">
-          <span class="dropdown-flag" id="dropdown-current-flag">🇹🇼</span>
+        <button type="button" class="dropdown-trigger lg-control" id="lang-dropdown-trigger" aria-haspopup="listbox" aria-expanded="false">
+          <svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/>
+          </svg>
           <span class="dropdown-label" id="dropdown-current-label">繁體中文</span>
-          <span class="dropdown-arrow">▾</span>
+          <svg class="icon-svg dropdown-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polyline points="6 9 12 15 18 9"/>
+          </svg>
         </button>
         <div class="dropdown-menu lg-surface-thick" id="lang-dropdown-menu" role="listbox">
           <div class="dropdown-item active" data-lang="zh-TW" role="option" tabindex="0" aria-selected="true">
-            <span class="item-flag">🇹🇼</span>
             <span class="item-text">繁體中文</span>
-            <span class="item-check">✓</span>
+            <svg class="icon-svg item-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
           </div>
           <div class="dropdown-item" data-lang="zh-CN" role="option" tabindex="0" aria-selected="false">
-            <span class="item-flag">🇨🇳</span>
             <span class="item-text">简体中文</span>
-            <span class="item-check">✓</span>
+            <svg class="icon-svg item-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
           </div>
           <div class="dropdown-item" data-lang="en" role="option" tabindex="0" aria-selected="false">
-            <span class="item-flag">🇺🇸</span>
             <span class="item-text">English</span>
-            <span class="item-check">✓</span>
+            <svg class="icon-svg item-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
           </div>
           <div class="dropdown-item" data-lang="ja" role="option" tabindex="0" aria-selected="false">
-            <span class="item-flag">🇯🇵</span>
             <span class="item-text">日本語</span>
-            <span class="item-check">✓</span>
+            <svg class="icon-svg item-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
           </div>
         </div>
       </div>
@@ -64,29 +55,38 @@
 
     <!-- Auto-Update Alert Banner -->
     <div id="update-banner" class="update-banner lg-surface state-checking">
-      <div class="banner-icon" id="update-icon">⏳</div>
+      <div class="banner-icon" id="update-icon">
+        <svg class="icon-svg spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M21 12a9 9 0 1 1-6.219-8.56"/>
+        </svg>
+      </div>
       <div class="banner-text">
         <div class="banner-title" id="update-title">自動更新檢查中...</div>
         <div class="banner-desc" id="update-desc">正在向官方 GitHub 驗證最新發行版本與倉庫狀態</div>
       </div>
-      <div class="banner-action" id="update-action">
-      </div>
+      <div class="banner-action" id="update-action"></div>
     </div>
 
     <!-- One-Click Core Installer Banner (Displayed when project is not installed) -->
     <div id="install-banner" class="install-banner" style="display: none;">
       <div class="install-card lg-surface">
         <div class="install-header">
-          <div class="install-icon">⚡</div>
+          <div class="install-icon">
+            <svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>
+            </svg>
+          </div>
           <div class="install-details">
-            <div class="install-tag" data-i18n="install_tag">自動安裝精靈 (Setup Wizard)</div>
+            <div class="install-tag" data-i18n="install_tag">Setup Wizard</div>
             <h3 class="install-title" data-i18n="install_title">一鍵自動安裝 Aether AI Studio</h3>
-            <p class="install-desc" data-i18n="install_desc">尚未偵測到核心系統。點擊按鈕將自動從官方 GitHub 下載核心檔案、自動配置 Python 相依套件並建立桌面捷徑！</p>
+            <p class="install-desc" data-i18n="install_desc">尚未偵測到核心系統。點擊按鈕將自動從官方 GitHub 下載核心檔案、配置 Python 相依套件並建立桌面捷徑。</p>
           </div>
         </div>
         <button id="btn-install-core" class="btn-install-primary lg-control-primary">
-          <span id="install-btn-text" data-i18n="btn_install_now">⚡ 一鍵自動安裝與配置</span>
-          <span class="arrow">➔</span>
+          <span id="install-btn-text" data-i18n="btn_install_now">一鍵自動安裝與配置</span>
+          <svg class="icon-svg arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/>
+          </svg>
         </button>
       </div>
     </div>
@@ -95,11 +95,21 @@
     <section class="env-card lg-surface">
       <div class="env-row">
         <div class="env-item">
-          <span class="env-label" data-i18n="env_project_dir">📂 專案目錄:</span>
+          <span class="env-label-wrap">
+            <svg class="icon-svg env-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>
+            </svg>
+            <span class="env-label" data-i18n="env_project_dir">專案目錄</span>
+          </span>
           <span class="env-value" id="project-path-display" data-i18n="env_detecting">偵測中...</span>
         </div>
         <div class="env-item">
-          <span class="env-label" data-i18n="env_python">🐍 Python:</span>
+          <span class="env-label-wrap">
+            <svg class="icon-svg env-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/>
+            </svg>
+            <span class="env-label" data-i18n="env_python">Python</span>
+          </span>
           <span class="env-value" id="python-status-display" data-i18n="env_detecting">偵測中...</span>
         </div>
       </div>
@@ -107,12 +117,16 @@
       <div class="env-row env-settings">
         <!-- Custom Stepper Input for Port -->
         <div class="port-setting">
-          <label for="server-port" data-i18n="env_port">監聽埠號 (Port):</label>
+          <label for="server-port" data-i18n="env_port">監聽埠號 (Port)</label>
           <div class="custom-stepper lg-input">
             <input type="number" id="server-port" value="8000" min="1024" max="65535">
             <div class="stepper-buttons">
-              <button type="button" class="stepper-btn stepper-up" id="btn-port-up" title="增加埠號 (+1)">▲</button>
-              <button type="button" class="stepper-btn stepper-down" id="btn-port-down" title="減少埠號 (-1)">▼</button>
+              <button type="button" class="stepper-btn stepper-up" id="btn-port-up" title="增加埠號 (+1)">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" width="10" height="10"><polyline points="18 15 12 9 6 15"/></svg>
+              </button>
+              <button type="button" class="stepper-btn stepper-down" id="btn-port-down" title="減少埠號 (-1)">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" width="10" height="10"><polyline points="6 9 12 15 18 9"/></svg>
+              </button>
             </div>
           </div>
         </div>
@@ -124,49 +138,51 @@
 
         <!-- One-Click Close All Clients Button -->
         <button type="button" class="btn-close-all lg-control lg-control-danger" id="btn-close-all">
-          <span class="close-all-icon">🛑</span>
+          <span class="close-all-icon" aria-hidden="true">
+            <svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="6" y="6" width="12" height="12" rx="2"/>
+            </svg>
+          </span>
           <span data-i18n="btn_close_all_clients">一鍵關閉所有客戶端</span>
         </button>
-      </div>
-
-      <!-- Hardware-Saving Low-Resource Mode Toggle -->
-      <div class="env-row eco-row">
-        <div class="eco-container">
-          <label class="custom-switch" for="eco-mode-toggle">
-            <input type="checkbox" id="eco-mode-toggle">
-            <span class="slider"></span>
-          </label>
-          <div class="eco-text">
-            <div class="eco-title" data-i18n="eco_mode_label">⚡ 節省硬體消耗模式 (適合低配置 / 筆電)</div>
-            <div class="eco-desc" data-i18n="eco_mode_desc">降低記憶體與 CPU 佔用、停用高耗能 GPU 特效，推薦文書機或筆電開啟</div>
-          </div>
-        </div>
       </div>
     </section>
 
     <!-- Mode Selection Prompt -->
     <main class="mode-selection">
-      <h2 class="section-title" data-i18n="section_mode_title">請選擇啟動模式：</h2>
-      
+      <h2 class="section-title" data-i18n="section_mode_title">啟動模式</h2>
+
       <!-- Option 1: Standalone Desktop App (Recommended) -->
-      <div class="mode-card primary-card lg-surface lg-sweep" id="card-desktop">
-        <div class="card-icon">🖥️</div>
+      <div class="mode-card primary-card lg-surface" id="card-desktop">
+        <div class="card-icon">
+          <svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/>
+          </svg>
+        </div>
         <div class="card-content">
           <div class="card-header">
             <h3 data-i18n="desktop_title">獨立原生桌面版</h3>
-            <span class="tag tag-recommend" data-i18n="tag_recommend">推薦首選</span>
+            <span class="tag tag-recommend" data-i18n="tag_recommend">推薦</span>
           </div>
           <p class="card-desc" data-i18n="desktop_desc">獨立原生視窗應用 • 沉浸專注無干擾 • 實時推論 HUD 與即時畫布</p>
         </div>
         <button class="btn-launch lg-control-primary" id="btn-launch-desktop">
-          <span data-i18n="desktop_btn">立即啟動桌面版</span>
-          <span class="arrow">➔</span>
+          <span data-i18n="desktop_btn">啟動桌面版</span>
+          <span class="arrow" aria-hidden="true">
+            <svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/>
+            </svg>
+          </span>
         </button>
       </div>
 
       <!-- Option 2: Terminal CLI Mode (Headless / Server) -->
-      <div class="mode-card lg-surface lg-sweep" id="card-cli">
-        <div class="card-icon">💻</div>
+      <div class="mode-card lg-surface" id="card-cli">
+        <div class="card-icon">
+          <svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/>
+          </svg>
+        </div>
         <div class="card-content">
           <div class="card-header">
             <h3 data-i18n="cli_title">終端命令列版</h3>
@@ -176,13 +192,21 @@
         </div>
         <button class="btn-launch lg-control" id="btn-launch-cli">
           <span data-i18n="cli_btn">啟動終端版</span>
-          <span class="arrow">➔</span>
+          <span class="arrow" aria-hidden="true">
+            <svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/>
+            </svg>
+          </span>
         </button>
       </div>
 
       <!-- Option 3: Web Browser Mode -->
-      <div class="mode-card lg-surface lg-sweep" id="card-browser">
-        <div class="card-icon">🌐</div>
+      <div class="mode-card lg-surface" id="card-browser">
+        <div class="card-icon">
+          <svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/>
+          </svg>
+        </div>
         <div class="card-content">
           <div class="card-header">
             <h3 data-i18n="browser_title">一般網頁瀏覽器版</h3>
@@ -191,7 +215,11 @@
         </div>
         <button class="btn-launch lg-control" id="btn-launch-browser">
           <span data-i18n="browser_btn">開啟瀏覽器</span>
-          <span class="arrow">➔</span>
+          <span class="arrow" aria-hidden="true">
+            <svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/>
+            </svg>
+          </span>
         </button>
       </div>
     </main>
@@ -199,20 +227,35 @@
     <!-- Bottom Quick Actions & Status -->
     <footer class="launcher-footer">
       <div class="footer-buttons">
-        <button id="btn-create-shortcut" class="footer-btn lg-control lg-blur">
-          <span data-i18n="footer_shortcut">⭐ 建立桌面捷徑</span>
+        <button id="btn-create-shortcut" class="footer-btn lg-control">
+          <svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/>
+          </svg>
+          <span data-i18n="footer_shortcut">建立桌面捷徑</span>
         </button>
-        <button id="btn-open-folder" class="footer-btn lg-control lg-blur">
-          <span data-i18n="footer_open_folder">📂 開啟專案目錄</span>
+        <button id="btn-open-folder" class="footer-btn lg-control">
+          <svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>
+          </svg>
+          <span data-i18n="footer_open_folder">開啟專案目錄</span>
         </button>
-        <button id="btn-reinstall-core" class="footer-btn lg-control lg-blur">
-          <span data-i18n="footer_reinstall">📦 重新安裝/修復核心</span>
+        <button id="btn-reinstall-core" class="footer-btn lg-control">
+          <svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/>
+          </svg>
+          <span data-i18n="footer_reinstall">重新安裝/修復核心</span>
         </button>
-        <button id="btn-self-update-launcher" class="footer-btn lg-control lg-blur">
-          <span data-i18n="footer_update_launcher">🚀 自動更新啟動器</span>
+        <button id="btn-self-update-launcher" class="footer-btn lg-control">
+          <svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/>
+          </svg>
+          <span data-i18n="footer_update_launcher">更新啟動器</span>
         </button>
-        <button id="btn-health-check" class="footer-btn lg-control lg-blur">
-          <span data-i18n="footer_health_check">🩺 環境健康檢查</span>
+        <button id="btn-health-check" class="footer-btn lg-control">
+          <svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/>
+          </svg>
+          <span data-i18n="footer_health_check">環境健康檢查</span>
         </button>
       </div>
       <div class="footer-status-bar" id="footer-status-bar"></div>

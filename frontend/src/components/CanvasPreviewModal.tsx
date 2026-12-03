@@ -161,32 +161,32 @@ export const CanvasPreviewModal: React.FC<CanvasPreviewModalProps> = ({
       case 'light':
         return 'bg-white text-slate-900';
       case 'checker':
-        return 'bg-[linear-gradient(45deg,#1e293b_25%,transparent_25%),linear-gradient(-45deg,#1e293b_25%,transparent_25%),linear-gradient(45deg,transparent_75%,#1e293b_75%),linear-gradient(-45deg,transparent_75%,#1e293b_75%)] bg-[size:20px_20px] bg-[#0f172a]';
+        return 'bg-[linear-gradient(45deg,#18181b_25%,transparent_25%),linear-gradient(-45deg,#18181b_25%,transparent_25%),linear-gradient(45deg,transparent_75%,#18181b_75%),linear-gradient(-45deg,transparent_75%,#18181b_75%)] bg-[size:20px_20px] bg-[#09090b]';
       case 'dark':
       default:
-        return 'bg-[#0b0f19] text-white';
+        return 'bg-[#09090b] text-white';
     }
   };
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 md:p-6 lg-scrim animate-fade-in">
       <div 
-        className={`glass-modal rounded-3xl flex flex-col overflow-hidden transition-all duration-300 animate-in fade-in zoom-in-95 ${
+        className={`glass-modal rounded-2xl flex flex-col overflow-hidden transition-all duration-300 animate-in fade-in zoom-in-95 ${
           isFullscreen ? 'w-full h-full rounded-none' : 'w-full max-w-6xl h-[92vh]'
         }`}
       >
         {/* Modal Top Control Bar */}
-        <div className="px-4 py-3 bg-white/[0.06] border-b border-white/10 flex flex-wrap items-center justify-between gap-3 shrink-0">
+        <div className="px-4 py-3 bg-[#111113] border-b border-white/[0.08] flex flex-wrap items-center justify-between gap-3 shrink-0">
           <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-xl bg-gradient-to-tr from-cyan-500 to-indigo-600 flex items-center justify-center shadow-[0_0_15px_rgba(0,242,254,0.3)]">
-              <Sparkles className="w-4 h-4 text-white" />
+            <div className="w-8 h-8 rounded-lg bg-[#1F1F24] border border-white/[0.10] flex items-center justify-center">
+              <Sparkles className="w-4 h-4 text-zinc-200" />
             </div>
             <div>
               <div className="flex items-center gap-2">
-                <h3 className="text-sm font-bold text-white tracking-wide">
+                <h3 className="text-sm font-semibold text-zinc-100">
                   {t('canvas_title', 'Aether Live Canvas 沙盒畫布')}
                 </h3>
-                <span className="px-2 py-0.5 rounded-full bg-cyan-500/20 text-cyan-300 border border-cyan-400/40 text-[10px] font-mono font-bold uppercase">
+                <span className="px-2 py-0.5 rounded-md bg-white/[0.06] text-zinc-300 border border-white/[0.10] text-[10px] font-mono font-medium uppercase">
                   {lang.toUpperCase()}
                 </span>
               </div>

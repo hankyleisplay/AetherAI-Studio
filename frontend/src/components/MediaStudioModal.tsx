@@ -212,7 +212,7 @@ export const MediaStudioModal: React.FC<MediaStudioModalProps> = ({ isOpen, onCl
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 lg-scrim animate-fade-in">
-      <div className="w-full max-w-3xl glass-modal rounded-3xl overflow-hidden animate-in fade-in zoom-in-95 duration-200 flex flex-col max-h-[90vh]">
+      <div className="w-full max-w-3xl glass-modal rounded-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-200 flex flex-col max-h-[90vh]">
         <div className="px-6 py-4 border-b border-white/10 flex items-center justify-between shrink-0">
           <div className="flex items-center gap-2.5">
             <div className="w-8 h-8 rounded-xl bg-fuchsia-500/20 border border-fuchsia-400/40 flex items-center justify-center text-fuchsia-300">
@@ -351,7 +351,7 @@ export const MediaStudioModal: React.FC<MediaStudioModalProps> = ({ isOpen, onCl
               <p className="text-[11px] text-slate-500">{t('media_key_reuse_hint', '若「模型設定」中使用的是 OpenAI 或 Gemini，未填寫時會自動沿用該 API Key。')}</p>
               <div className="flex items-center justify-end gap-2">
                 {savedMsg && <span className="text-emerald-300 text-[11px]">{savedMsg}</span>}
-                <button type="button" onClick={saveSettings} className="px-4 py-2 rounded-xl glass-button-primary text-xs font-semibold text-white">
+                <button type="button" onClick={saveSettings} className="px-4 py-2 rounded-xl glass-button-primary text-xs font-semibold text-zinc-950">
                   {t('save', '儲存')}
                 </button>
               </div>

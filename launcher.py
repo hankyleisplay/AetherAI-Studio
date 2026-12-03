@@ -45,7 +45,7 @@ if not (PROJECT_ROOT / "start.py").exists():
             PROJECT_ROOT = c
             break
 
-VERSION = "4.2.2"
+VERSION = "4.3.0"
 
 
 def print_banner():
@@ -173,7 +173,7 @@ def run_aether(mode: str = "desktop", port: int = 8000, host: str = "0.0.0.0"):
 
 
 def start_gui():
-    """Launch Modern Dark-Theme Liquid Glass GUI Launcher."""
+    """Launch Obsidian Studio Dark-Theme GUI Launcher."""
     try:
         import tkinter as tk
         from tkinter import messagebox
@@ -186,7 +186,7 @@ def start_gui():
     root.title(f"Aether AI Studio {VERSION} - 官方啟動器")
     root.geometry("540x510")
     root.resizable(False, False)
-    root.configure(bg="#0b0f19")
+    root.configure(bg="#0B0B0D")
 
     # Center window
     root.update_idletasks()
@@ -195,49 +195,49 @@ def start_gui():
     root.geometry(f"+{x}+{y}")
 
     # Top Brand Header
-    header_frame = tk.Frame(root, bg="#0f172a", pady=18, padx=20)
+    header_frame = tk.Frame(root, bg="#121214", pady=18, padx=20)
     header_frame.pack(fill="x")
 
     title_label = tk.Label(
         header_frame,
-        text=f"AETHER AI STUDIO {VERSION}",
-        font=("Segoe UI", 16, "bold"),
-        fg="#00f2fe",
-        bg="#0f172a"
+        text=f"Aether AI Studio {VERSION}",
+        font=("Segoe UI", 15, "bold"),
+        fg="#F4F4F5",
+        bg="#121214"
     )
     title_label.pack(anchor="w")
 
     sub_label = tk.Label(
         header_frame,
-        text="次世代獨立原生桌面代理系統 • 官方正式發行版 (Official Release)",
+        text="桌面代理運行環境 • Official Release",
         font=("Segoe UI", 9),
-        fg="#94a3b8",
-        bg="#0f172a"
+        fg="#71717A",
+        bg="#121214"
     )
     sub_label.pack(anchor="w", pady=(2, 0))
 
     # Update Status Banner
-    status_var = tk.StringVar(value="⏳ 正在檢查版本更新...")
+    status_var = tk.StringVar(value="正在檢查版本更新...")
     status_bar = tk.Label(
         root,
         textvariable=status_var,
         font=("Segoe UI", 9),
-        fg="#38bdf8",
-        bg="#1e293b",
+        fg="#A1A1AA",
+        bg="#18181B",
         pady=6
     )
     status_bar.pack(fill="x", pady=(0, 15))
 
     def show_update_result(has_update: bool, msg: str, notify: bool = False, pulled: bool = False):
         if has_update and pulled:
-            status_var.set("🎉 已更新至最新版本！")
-            status_bar.configure(fg="#34d399")
+            status_var.set("已更新至最新版本")
+            status_bar.configure(fg="#4ADE80")
         elif has_update:
-            status_var.set("🎉 發現新版本！點下方「🔄 檢查更新」即可更新")
-            status_bar.configure(fg="#fbbf24")
+            status_var.set("發現新版本 — 點下方「檢查更新」即可更新")
+            status_bar.configure(fg="#FBBF24")
         else:
-            status_var.set(f"✅ {msg}")
-            status_bar.configure(fg="#38bdf8")
+            status_var.set(msg)
+            status_bar.configure(fg="#A1A1AA")
         if notify:
             messagebox.showinfo("版本檢查結果", msg)
 
@@ -256,15 +256,15 @@ def start_gui():
     run_update_check()
 
     # Content Frame
-    body_frame = tk.Frame(root, bg="#0b0f19", padx=28)
+    body_frame = tk.Frame(root, bg="#0B0B0D", padx=28)
     body_frame.pack(fill="both", expand=True)
 
     choice_label = tk.Label(
         body_frame,
-        text="請選擇啟動模式：",
-        font=("Segoe UI", 11, "bold"),
-        fg="#f1f5f9",
-        bg="#0b0f19"
+        text="啟動模式",
+        font=("Segoe UI", 10, "bold"),
+        fg="#A1A1AA",
+        bg="#0B0B0D"
     )
     choice_label.pack(anchor="w", pady=(0, 10))
 
@@ -283,12 +283,12 @@ def start_gui():
     # Big Button 1: Standalone Desktop App (Recommended)
     btn_desktop = tk.Button(
         body_frame,
-        text="🖥️  啟動獨立原生桌面版 (Standalone Desktop App)\n原生視窗 • 沉浸專注無干擾 • 實時推論 HUD (推薦)",
+        text="啟動獨立原生桌面版 (Standalone Desktop App)\n原生視窗 • 沉浸專注無干擾 • 實時推論 HUD (推薦)",
         font=("Segoe UI", 10, "bold"),
-        fg="#ffffff",
-        bg="#0284c7",
-        activebackground="#0369a1",
-        activeforeground="#ffffff",
+        fg="#09090B",
+        bg="#F4F4F5",
+        activebackground="#FFFFFF",
+        activeforeground="#09090B",
         relief="flat",
         cursor="hand2",
         pady=10,
@@ -299,12 +299,12 @@ def start_gui():
     # Big Button 2: Terminal CLI Mode (Headless / Server)
     btn_cli = tk.Button(
         body_frame,
-        text="💻  啟動終端命令列版 (CLI Mode / Headless Server)\n直接在終端監控日誌與輸出 • 不自動彈出瀏覽器",
+        text="啟動終端命令列版 (CLI Mode / Headless Server)\n直接在終端監控日誌與輸出 • 不自動彈出瀏覽器",
         font=("Segoe UI", 10, "bold"),
-        fg="#e2e8f0",
-        bg="#334155",
-        activebackground="#475569",
-        activeforeground="#ffffff",
+        fg="#E4E4E7",
+        bg="#1C1C20",
+        activebackground="#242429",
+        activeforeground="#FFFFFF",
         relief="flat",
         cursor="hand2",
         pady=10,
@@ -315,12 +315,12 @@ def start_gui():
     # Big Button 3: Web Browser Mode
     btn_browser = tk.Button(
         body_frame,
-        text="🌐  啟動一般網頁瀏覽器版 (Web Browser Mode)\n自動於預設瀏覽器分頁中開啟 (http://localhost:8000)",
+        text="啟動一般網頁瀏覽器版 (Web Browser Mode)\n自動於預設瀏覽器分頁中開啟 (http://localhost:8000)",
         font=("Segoe UI", 10),
-        fg="#cbd5e1",
-        bg="#1e293b",
-        activebackground="#334155",
-        activeforeground="#ffffff",
+        fg="#D4D4D8",
+        bg="#141416",
+        activebackground="#1C1C20",
+        activeforeground="#FFFFFF",
         relief="flat",
         cursor="hand2",
         pady=8,
@@ -329,7 +329,7 @@ def start_gui():
     btn_browser.pack(fill="x", pady=5)
 
     # Footer Actions
-    footer_frame = tk.Frame(root, bg="#0b0f19", padx=28, pady=12)
+    footer_frame = tk.Frame(root, bg="#0B0B0D", padx=28, pady=12)
     footer_frame.pack(fill="x", side="bottom")
 
     def on_check_diagnostics():
@@ -338,22 +338,22 @@ def start_gui():
 
     def on_force_update():
         # Runs in the background: a slow network used to freeze the window until git gave up
-        status_var.set("🔄 正在向 GitHub 檢查並拉取最新版本...")
+        status_var.set("正在向 GitHub 檢查並拉取最新版本...")
         run_update_check(notify=True, pull=True)
 
     def on_create_shortcut():
         ok = create_desktop_shortcut()
         if ok:
-            messagebox.showinfo("成功", "已在您的 Windows 桌面上建立「Aether AI Studio 4.1」捷徑！")
+            messagebox.showinfo("成功", "已在您的 Windows 桌面上建立「Aether AI Studio」捷徑！")
         else:
             messagebox.showwarning("提示", "未能自動建立桌面捷徑。")
 
     btn_diag = tk.Button(
         footer_frame,
-        text="🩺 環境診斷",
+        text="環境診斷",
         font=("Segoe UI", 8),
-        fg="#94a3b8",
-        bg="#0f172a",
+        fg="#A1A1AA",
+        bg="#141416",
         relief="flat",
         cursor="hand2",
         command=on_check_diagnostics
@@ -362,10 +362,10 @@ def start_gui():
 
     btn_manual_update = tk.Button(
         footer_frame,
-        text="🔄 檢查更新",
+        text="檢查更新",
         font=("Segoe UI", 8),
-        fg="#94a3b8",
-        bg="#0f172a",
+        fg="#A1A1AA",
+        bg="#141416",
         relief="flat",
         cursor="hand2",
         command=on_force_update
@@ -374,10 +374,10 @@ def start_gui():
 
     btn_shortcut = tk.Button(
         footer_frame,
-        text="⭐ 建立桌面捷徑",
+        text="建立桌面捷徑",
         font=("Segoe UI", 8),
-        fg="#94a3b8",
-        bg="#0f172a",
+        fg="#A1A1AA",
+        bg="#141416",
         relief="flat",
         cursor="hand2",
         command=on_create_shortcut
@@ -387,9 +387,9 @@ def start_gui():
     lbl_version = tk.Label(
         footer_frame,
         text=f"v{VERSION} Official",
-        font=("Segoe UI", 8, "italic"),
-        fg="#64748b",
-        bg="#0b0f19"
+        font=("Segoe UI", 8),
+        fg="#71717A",
+        bg="#0B0B0D"
     )
     lbl_version.pack(side="right")
 

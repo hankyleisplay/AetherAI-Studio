@@ -1,14 +1,14 @@
 import React, { useState, useEffect } from 'react';
-import { 
-  Plus, 
-  MessageSquare, 
-  Trash2, 
-  Settings as SettingsIcon, 
-  Sparkles, 
-  Code2, 
-  Search, 
-  Terminal, 
-  ShieldCheck, 
+import {
+  Plus,
+  MessageSquare,
+  Trash2,
+  Settings as SettingsIcon,
+  Sparkles,
+  Code2,
+  Search,
+  Terminal,
+  ShieldCheck,
   Cpu,
   PanelLeftClose,
   Star,
@@ -86,8 +86,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [searchResults, setSearchResults] = useState<Session[] | null>(null);
   const [bookmarks, setBookmarks] = useState<Message[]>([]);
-  const [isSearching, setIsSearching] = useState<boolean>(false);
+  const [, setIsSearching] = useState<boolean>(false);
   const [generatingTitleId, setGeneratingTitleId] = useState<string | null>(null);
+  const [isAgentsExpanded, setIsAgentsExpanded] = useState<boolean>(true);
+  const [isProjectMenuOpen, setIsProjectMenuOpen] = useState<boolean>(false);
+  const [isProjectSettingsOpen, setIsProjectSettingsOpen] = useState<boolean>(false);
 
   const handleAiTitle = async (sessionId: string, e: React.MouseEvent) => {
     e.stopPropagation();
@@ -108,7 +111,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
     }
   };
 
-  // Live search debounced
   useEffect(() => {
     if (!searchQuery.trim()) {
       setSearchResults(null);
@@ -133,7 +135,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
     return () => clearTimeout(timer);
   }, [searchQuery]);
 
-  // Fetch bookmarks when tab changes to bookmarks
   const fetchBookmarks = async () => {
     try {
       const res = await fetch('/api/bookmarks');
@@ -176,47 +177,40 @@ export const Sidebar: React.FC<SidebarProps> = ({
     <>
       {/* Mobile Backdrop */}
       {isOpen && (
-        <div 
+        <div
           onClick={onToggle}
           className="md:hidden fixed inset-0 lg-scrim z-30 animate-fade-in"
         />
       )}
 
-      {/* Sidebar Container with Responsive Collapse */}
+      {/* Seamless Matte Sidebar Rail */}
       <aside
-        className={`fixed md:relative inset-y-0 left-0 z-40 h-full md:h-auto glass-panel rounded-r-3xl md:rounded-3xl flex flex-col overflow-hidden transition-all duration-300 ease-in-out shrink-0 ${
+        className={`fixed md:relative inset-y-0 left-0 z-40 h-full bg-[#111113] border-r border-white/[0.07] md:border-r-0 flex flex-col overflow-hidden transition-all duration-200 ease-out shrink-0 ${
           isOpen
-            ? 'w-72 md:w-80 min-w-[18rem] md:min-w-[20rem] md:my-3 md:ml-3 translate-x-0 opacity-100 pointer-events-auto'
+            ? 'w-64 md:w-[264px] min-w-[16rem] md:min-w-[264px] translate-x-0 opacity-100 pointer-events-auto'
             : 'w-0 min-w-0 max-w-0 -translate-x-full md:translate-x-0 opacity-0 border-0 pointer-events-none p-0 m-0'
         }`}
       >
-        {/* Fixed-width Inner Wrapper */}
-        <div className="w-72 md:w-80 h-full flex flex-col shrink-0">
-          
-          {/* Logo, Brand and Collapse Button */}
-          <div className="p-4 border-b border-white/[0.08] flex items-center justify-between">
-            <div className="flex items-center gap-2.5 overflow-hidden">
-              <div className="w-8 h-8 rounded-xl bg-gradient-to-tr from-cyan-500 to-indigo-600 flex items-center justify-center shadow-[0_0_18px_rgba(0,242,254,0.35)] shrink-0">
-                <Sparkles className="w-4 h-4 text-white" />
+        <div className="w-64 md:w-[264px] h-full flex flex-col shrink-0">
+          {/* Top Brand Bar */}
+          <div className="h-12 px-3 flex items-center justify-between shrink-0">
+            <div className="flex items-center gap-2 min-w-0">
+              <div className="w-6 h-6 rounded-md bg-[#18181B] border border-white/[0.10] flex items-center justify-center shrink-0 overflow-hidden">
+                <img src="/icon.png" alt="Aether" className="w-4 h-4 object-contain" />
               </div>
-              <div className="overflow-hidden">
-                <div className="flex items-center gap-1.5">
-                  <h1 className="text-sm font-extrabold bg-gradient-to-r from-white via-cyan-200 to-indigo-300 bg-clip-text text-transparent truncate">
-                    {t('brand_name', 'Aether AI Studio')}
-                  </h1>
-                  <span className="text-[9px] px-1.5 py-0.5 rounded-full bg-cyan-500/20 text-cyan-300 border border-cyan-400/40 uppercase tracking-widest font-mono font-bold shadow-[0_0_10px_rgba(0,242,254,0.3)] shrink-0">
-                    v{APP_VERSION}
-                  </span>
-                </div>
-                <span className="text-[10px] text-cyan-400/90 font-mono tracking-wider truncate block">
-                  {t('brand_subtitle', '企業級自主智能體系統')}
+              <div className="flex items-baseline gap-1.5 min-w-0">
+                <h1 className="text-[13px] font-semibold text-zinc-100 tracking-tight truncate">
+                  {t('brand_name', 'Aether AI Studio')}
+                </h1>
+                <span className="text-[10px] font-mono text-zinc-500 shrink-0">
+                  v{APP_VERSION}
                 </span>
               </div>
             </div>
 
             <button
               onClick={onToggle}
-              className="p-1.5 rounded-lg glass-button text-slate-400 hover:text-white hover:border-cyan-400/30 transition-all shrink-0"
+              className="p-1.5 rounded-md text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.06] transition-colors shrink-0"
               title={t('collapse_sidebar', '收合側邊欄')}
               aria-label={t('collapse_sidebar', '收合側邊欄')}
             >
@@ -224,16 +218,28 @@ export const Sidebar: React.FC<SidebarProps> = ({
             </button>
           </div>
 
+          {/* Primary Action: New Conversation */}
+          <div className="px-2.5 pb-2">
+            <button
+              onClick={onNewSession}
+              className="w-full px-3 py-2 rounded-lg bg-[#1A1A1E] hover:bg-[#222227] border border-white/[0.09] text-[13px] font-medium text-zinc-100 flex items-center gap-2 transition-colors active:scale-[0.99]"
+              title={t('new_session', '開啟新對話')}
+            >
+              <Plus className="w-4 h-4 text-zinc-300 shrink-0" />
+              <span className="truncate">{t('new_session', '開啟新對話')}</span>
+            </button>
+          </div>
+
           {/* Work Mode Switcher: Chat vs Code */}
-          <div className="px-3 pt-3 pb-1">
-            <div className="grid grid-cols-2 gap-1.5 p-1 rounded-full bg-black/25 border border-white/10 shadow-[inset_0_1px_3px_rgba(0,0,20,0.35)]">
+          <div className="px-2.5 pb-2">
+            <div className="grid grid-cols-2 gap-1 p-0.5 rounded-lg bg-[#161619] border border-white/[0.06]">
               <button
                 type="button"
                 onClick={() => onToggleMode?.('chat')}
-                className={`py-1.5 px-2 rounded-full text-xs font-semibold flex items-center justify-center gap-1.5 transition-all ${
+                className={`py-1 px-2 rounded-md text-xs font-medium flex items-center justify-center gap-1.5 transition-colors ${
                   mode === 'chat'
-                    ? 'glass-button-primary text-white'
-                    : 'text-slate-400 hover:text-slate-200'
+                    ? 'bg-[#242429] text-zinc-100 shadow-sm'
+                    : 'text-zinc-400 hover:text-zinc-200'
                 }`}
                 title={t('mode_chat', '對話模式 (Chat)')}
               >
@@ -244,155 +250,184 @@ export const Sidebar: React.FC<SidebarProps> = ({
               <button
                 type="button"
                 onClick={() => onToggleMode?.('code')}
-                className={`py-1.5 px-2 rounded-full text-xs font-semibold flex items-center justify-center gap-1.5 transition-all ${
+                className={`py-1 px-2 rounded-md text-xs font-medium flex items-center justify-center gap-1.5 transition-colors ${
                   mode === 'code'
-                    ? 'bg-gradient-to-r from-emerald-500 to-cyan-500 text-white shadow-[0_0_14px_rgba(16,185,129,0.35)] font-bold'
-                    : 'text-slate-400 hover:text-slate-200'
+                    ? 'bg-[#242429] text-zinc-100 shadow-sm'
+                    : 'text-zinc-400 hover:text-zinc-200'
                 }`}
                 title={t('mode_code', 'Code 模式 (Aether Code)')}
               >
-                <Terminal className="w-3.5 h-3.5 text-emerald-200" />
+                <Terminal className="w-3.5 h-3.5" />
                 <span>{t('code_mode', 'Code 模式')}</span>
               </button>
             </div>
           </div>
 
-          {/* Code Mode Workspace Hub Panel in Sidebar */}
+          {/* Code Mode Workspace Hub: Project Dropdown + Collapsible Project Settings */}
           {mode === 'code' && (
-            <div className="mx-3 my-2 p-2.5 rounded-2xl bg-emerald-950/30 border border-emerald-500/30 space-y-2.5 shadow-[0_0_20px_rgba(16,185,129,0.12)] animate-in fade-in zoom-in-95 duration-150">
-              {/* Project Card */}
-              <div>
-                <div className="flex items-center justify-between text-[10px] font-bold text-emerald-400 uppercase tracking-wider mb-1">
-                  <span>{t('active_project_label', '當前專案')}</span>
-                  {onOpenNewProject && (
-                    <button
-                      type="button"
-                      onClick={onOpenNewProject}
-                      className="text-cyan-400 hover:text-cyan-300 flex items-center gap-1 text-[11px] normal-case"
-                      title={t('select_or_create_project', '選擇資料夾 / 新建專案')}
-                    >
-                      <Plus className="w-3 h-3" />
-                      <span>{t('new_project', '新建/切換')}</span>
-                    </button>
-                  )}
-                </div>
+            <div className="mx-2.5 mb-2 p-2 rounded-lg bg-[#161619] border border-white/[0.08] space-y-1.5 animate-in fade-in duration-150">
+              {/* Project Selector Dropdown */}
+              <div className="relative">
                 <button
                   type="button"
-                  onClick={onOpenNewProject}
-                  className="w-full flex items-center justify-between p-2 rounded-xl bg-black/40 border border-emerald-500/30 hover:border-emerald-400 text-xs font-mono text-cyan-200 transition-all text-left group"
-                  title={t('switch_project_path_tooltip', '點擊切換專案或自訂資料夾路徑')}
+                  onClick={() => setIsProjectMenuOpen((prev) => !prev)}
+                  className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-md bg-[#0E0E10] border border-white/[0.08] hover:border-white/[0.16] text-xs font-mono text-zinc-200 transition-colors text-left group"
+                  title={t('switch_project_path_tooltip', '點擊切換專案或新增資料夾')}
                 >
                   <div className="flex items-center gap-2 min-w-0">
-                    <FolderGit2 className="w-4 h-4 text-emerald-400 shrink-0" />
-                    <span className="font-bold truncate">
-                      {activeProject || t('root_workspace', '工作區根目錄 (Root)')}
+                    <FolderGit2 className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
+                    <span className="font-medium truncate">
+                      {activeProject || t('root_workspace', 'Root Workspace')}
                     </span>
                   </div>
-                  <ChevronDown className="w-3.5 h-3.5 text-slate-400 group-hover:text-white shrink-0" />
+                  <ChevronDown className={`w-3.5 h-3.5 text-zinc-500 transition-transform duration-150 shrink-0 ${isProjectMenuOpen ? 'rotate-180' : ''}`} />
                 </button>
+
+                {isProjectMenuOpen && (
+                  <div className="mt-1 rounded-md bg-[#0E0E10] border border-white/[0.09] p-1 space-y-0.5 max-h-44 overflow-y-auto">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onSelectProject?.(null);
+                        setIsProjectMenuOpen(false);
+                      }}
+                      className={`w-full px-2 py-1.5 rounded text-left text-xs font-mono flex items-center justify-between transition-colors ${
+                        !activeProject ? 'bg-white/[0.08] text-zinc-100' : 'text-zinc-400 hover:bg-white/[0.04] hover:text-zinc-200'
+                      }`}
+                    >
+                      <span className="truncate">{t('root_workspace', 'Root Workspace')}</span>
+                    </button>
+                    {projects.map((p) => (
+                      <button
+                        key={p.name}
+                        type="button"
+                        onClick={() => {
+                          onSelectProject?.(p.name);
+                          setIsProjectMenuOpen(false);
+                        }}
+                        className={`w-full px-2 py-1.5 rounded text-left text-xs font-mono flex items-center justify-between transition-colors ${
+                          activeProject === p.name ? 'bg-white/[0.08] text-zinc-100' : 'text-zinc-400 hover:bg-white/[0.04] hover:text-zinc-200'
+                        }`}
+                      >
+                        <span className="truncate">{p.name}</span>
+                      </button>
+                    ))}
+                    {onOpenNewProject && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsProjectMenuOpen(false);
+                          onOpenNewProject();
+                        }}
+                        className="w-full px-2 py-1.5 rounded text-left text-xs text-zinc-300 hover:text-white hover:bg-white/[0.06] border-t border-white/[0.06] mt-0.5 pt-1.5 flex items-center gap-1.5"
+                      >
+                        <Plus className="w-3 h-3" />
+                        <span>{t('new_or_open_project', '新增或選擇資料夾...')}</span>
+                      </button>
+                    )}
+                  </div>
+                )}
               </div>
 
-              {/* Execution Mode (Auto / Accept Edit / Turbo) */}
+              {/* Collapsible Project Settings Dropdown */}
               <div>
-                <div className="text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1.5">
-                  {t('execution_mode_title', '執行模式 (Execution Mode)')}
-                </div>
-                <div className="grid grid-cols-3 gap-1">
-                  <button
-                    type="button"
-                    onClick={() => onCodeExecutionModeChange?.('auto')}
-                    className={`p-1.5 rounded-lg text-center transition-all ${
-                      codeExecutionMode === 'auto'
-                        ? 'bg-emerald-500/30 text-emerald-300 font-bold border border-emerald-400/60 shadow-sm'
-                        : 'bg-black/30 text-slate-400 hover:text-slate-200 border border-transparent'
-                    }`}
-                    title={t('exec_mode_auto_tooltip', 'Auto 模式: 全自主讀寫程式碼與自我除錯')}
-                  >
-                    <div className="text-[11px] font-semibold flex items-center justify-center gap-1">
-                      <Bot className="w-3 h-3 text-emerald-400" />
-                      <span>Auto</span>
-                    </div>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => onCodeExecutionModeChange?.('accept_edit')}
-                    className={`p-1.5 rounded-lg text-center transition-all ${
-                      codeExecutionMode === 'accept_edit'
-                        ? 'bg-amber-500/30 text-amber-300 font-bold border border-amber-400/60 shadow-sm'
-                        : 'bg-black/30 text-slate-400 hover:text-slate-200 border border-transparent'
-                    }`}
-                    title={t('exec_mode_accept_tooltip', 'Accept Edit 模式: 檔案修改前呈現 Diff 需經確認')}
-                  >
-                    <div className="text-[11px] font-semibold flex items-center justify-center gap-1">
-                      <ShieldCheck className="w-3 h-3 text-amber-400" />
-                      <span>Accept</span>
-                    </div>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => onCodeExecutionModeChange?.('turbo')}
-                    className={`p-1.5 rounded-lg text-center transition-all ${
-                      codeExecutionMode === 'turbo'
-                        ? 'bg-fuchsia-500/30 text-fuchsia-300 font-bold border border-fuchsia-400/60 shadow-sm'
-                        : 'bg-black/30 text-slate-400 hover:text-slate-200 border border-transparent'
-                    }`}
-                    title={t('exec_mode_turbo_tooltip', 'Turbo 模式: 極速生成代碼，精簡思維鋪陳')}
-                  >
-                    <div className="text-[11px] font-semibold flex items-center justify-center gap-1">
-                      <Zap className="w-3 h-3 text-fuchsia-400" />
-                      <span>Turbo</span>
-                    </div>
-                  </button>
-                </div>
-              </div>
-
-              {/* Terminal Shortcut Button */}
-              {onToggleTerminal && (
                 <button
                   type="button"
-                  onClick={onToggleTerminal}
-                  className={`w-full py-1.5 px-2.5 rounded-xl text-xs font-mono flex items-center justify-center gap-2 transition-all ${
-                    isTerminalOpen
-                      ? 'bg-emerald-500/25 text-emerald-300 border border-emerald-400/50 shadow-[0_0_12px_rgba(16,185,129,0.3)] font-bold'
-                      : 'bg-black/40 text-slate-300 hover:text-white border border-white/10 hover:border-emerald-500/30'
-                  }`}
+                  onClick={() => setIsProjectSettingsOpen((prev) => !prev)}
+                  className="w-full flex items-center justify-between px-1.5 py-1 rounded text-[11px] font-medium text-zinc-400 hover:text-zinc-200 hover:bg-white/[0.04] transition-colors"
                 >
-                  <Terminal className="w-3.5 h-3.5 text-emerald-400" />
-                  <span>{isTerminalOpen ? t('terminal_collapse', '收合終端機') : t('terminal_expand', '展開終端機 (>_)')}</span>
+                  <span>{t('project_settings_dropdown', '專案設定')}</span>
+                  <ChevronDown className={`w-3.5 h-3.5 transition-transform duration-150 ${isProjectSettingsOpen ? 'rotate-180' : ''}`} />
                 </button>
-              )}
+
+                {isProjectSettingsOpen && (
+                  <div className="mt-1.5 space-y-2 px-1 pb-0.5">
+                    <div>
+                      <div className="text-[10px] text-zinc-500 mb-1">{t('execution_mode_title', '執行模式')}</div>
+                      <div className="grid grid-cols-3 gap-1">
+                        <button
+                          type="button"
+                          onClick={() => onCodeExecutionModeChange?.('auto')}
+                          className={`py-1 px-1 rounded text-center transition-colors border ${
+                            codeExecutionMode === 'auto'
+                              ? 'bg-white/[0.10] text-zinc-100 border-white/[0.18] font-medium'
+                              : 'bg-[#111113] text-zinc-400 hover:text-zinc-200 border-transparent'
+                          }`}
+                          title={t('exec_mode_auto_tooltip', 'Auto 模式: 全自主讀寫程式碼與自我除錯')}
+                        >
+                          <div className="text-[10px] flex items-center justify-center gap-1">
+                            <Bot className="w-3 h-3" />
+                            <span>Auto</span>
+                          </div>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onCodeExecutionModeChange?.('accept_edit')}
+                          className={`py-1 px-1 rounded text-center transition-colors border ${
+                            codeExecutionMode === 'accept_edit'
+                              ? 'bg-white/[0.10] text-zinc-100 border-white/[0.18] font-medium'
+                              : 'bg-[#111113] text-zinc-400 hover:text-zinc-200 border-transparent'
+                          }`}
+                          title={t('exec_mode_accept_tooltip', 'Accept Edit 模式: 檔案修改前呈現 Diff 需經確認')}
+                        >
+                          <div className="text-[10px] flex items-center justify-center gap-1">
+                            <ShieldCheck className="w-3 h-3" />
+                            <span>Accept</span>
+                          </div>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onCodeExecutionModeChange?.('turbo')}
+                          className={`py-1 px-1 rounded text-center transition-colors border ${
+                            codeExecutionMode === 'turbo'
+                              ? 'bg-white/[0.10] text-zinc-100 border-white/[0.18] font-medium'
+                              : 'bg-[#111113] text-zinc-400 hover:text-zinc-200 border-transparent'
+                          }`}
+                          title={t('exec_mode_turbo_tooltip', 'Turbo 模式: 極速生成代碼，精簡思維鋪陳')}
+                        >
+                          <div className="text-[10px] flex items-center justify-center gap-1">
+                            <Zap className="w-3 h-3" />
+                            <span>Turbo</span>
+                          </div>
+                        </button>
+                      </div>
+                    </div>
+
+                    {onToggleTerminal && (
+                      <button
+                        type="button"
+                        onClick={onToggleTerminal}
+                        className={`w-full py-1.5 px-2.5 rounded-md text-xs font-mono flex items-center justify-center gap-2 transition-colors border ${
+                          isTerminalOpen
+                            ? 'bg-white/[0.10] text-zinc-100 border-white/[0.18] font-medium'
+                            : 'bg-[#0E0E10] text-zinc-400 hover:text-zinc-100 border-white/[0.07]'
+                        }`}
+                      >
+                        <Terminal className="w-3.5 h-3.5" />
+                        <span>{isTerminalOpen ? t('terminal_collapse', '收合終端機') : t('terminal_expand', '展開終端機')}</span>
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
             </div>
           )}
 
-          {/* Action: New Chat */}
-          <div className="p-3 pb-2">
-            <button
-              onClick={onNewSession}
-              className="w-full py-2.5 px-3.5 rounded-full glass-button-primary flex items-center justify-center gap-2 text-xs font-semibold text-white transition-all shadow-md active:scale-95 hover:shadow-[0_0_18px_rgba(0,242,254,0.4)]"
-              title={t('new_session', '開啟新對話')}
-            >
-              <Plus className="w-4 h-4" />
-              <span>{t('new_session', '開啟新對話 (New Session)')}</span>
-            </button>
-          </div>
-
           {/* Search Bar */}
-          <div className="px-3 pb-2">
+          <div className="px-2.5 pb-2">
             <div className="relative">
-              <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+              <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-zinc-500" />
               <input
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder={t('search_placeholder', '搜尋會話或對話內容...')}
-                className="w-full pl-8 pr-7 py-1.5 text-xs glass-input rounded-full text-slate-200 placeholder-slate-400"
+                className="w-full pl-8 pr-7 py-1.5 text-xs bg-[#161619] border border-white/[0.07] focus:border-white/[0.18] focus:outline-none rounded-lg text-zinc-200 placeholder-zinc-500 transition-colors"
               />
               {searchQuery && (
                 <button
                   onClick={() => setSearchQuery('')}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white"
+                  className="absolute right-2 top-1/2 -translate-y-1/2 text-zinc-500 hover:text-zinc-200"
                 >
                   <X className="w-3.5 h-3.5" />
                 </button>
@@ -400,72 +435,80 @@ export const Sidebar: React.FC<SidebarProps> = ({
             </div>
           </div>
 
-          {/* Persona Switcher Chips */}
-          <div className="px-3 py-2 border-b border-white/[0.06]">
-            <div className="flex items-center justify-between px-1 mb-1.5">
-              <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
-                {t('specialized_agents', '專業工程代理陣列')}
-              </span>
-            </div>
-            <div className="grid grid-cols-2 gap-1.5 mt-1">
-              {personas.map((p) => {
-                const isSelected = p.id === selectedPersonaId;
-                const isDefault = ['assistant', 'coder', 'researcher', 'sysadmin'].includes(p.id);
-                const displayName = t(`persona_${p.id}_name`, p.name);
-                const displayDesc = t(`persona_${p.id}_desc`, p.description);
-                return (
-                  <div key={p.id} className="relative group/persona">
-                    <button
-                      onClick={() => onSelectPersona(p.id)}
-                      title={`${displayName}\n${displayDesc}`}
-                      className={`w-full p-2 rounded-xl text-left text-xs transition-all flex items-center gap-1.5 border ${
-                        isSelected
-                          ? 'bg-cyan-500/20 border-cyan-400/60 text-cyan-200 shadow-[0_0_14px_rgba(0,242,254,0.25)] font-semibold'
-                          : 'bg-white/[0.02] border-white/5 text-slate-400 hover:bg-white/[0.06] hover:text-slate-200'
-                      }`}
-                    >
-                      <span className={`shrink-0 ${isSelected ? 'text-cyan-400' : 'text-slate-400'}`}>
-                        {getPersonaIcon(p.icon)}
-                      </span>
-                      <span className="truncate text-[11px] pr-4">{displayName}</span>
-                    </button>
-                    {!isDefault && onDeletePersona && (
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          if (window.confirm(t('confirm_delete_persona', '確定要刪除自訂角色「{name}」嗎？').replace('{name}', displayName))) {
-                            onDeletePersona(p.id);
-                          }
-                        }}
-                        className="absolute right-1.5 top-1/2 -translate-y-1/2 p-1 rounded-lg text-slate-500 hover:text-rose-400 hover:bg-rose-500/20 opacity-0 group-hover/persona:opacity-100 transition-opacity"
-                        title={t('delete_persona', '刪除自訂角色')}
-                      >
-                        <Trash2 className="w-3 h-3" />
-                      </button>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
+          {/* Persona / Agent Selector */}
+          <div className="px-2.5 py-1.5 border-b border-white/[0.06]">
             <button
-              onClick={onOpenNewPersona}
-              className="w-full mt-2 py-1.5 px-2 rounded-xl border border-dashed border-white/15 hover:border-purple-400/50 text-[11px] text-slate-400 hover:text-purple-300 hover:bg-purple-500/10 flex items-center justify-center gap-1.5 transition-all"
+              type="button"
+              onClick={() => setIsAgentsExpanded((prev) => !prev)}
+              className="w-full flex items-center justify-between px-1.5 py-1 text-[11px] font-medium text-zinc-500 hover:text-zinc-300 transition-colors"
             >
-              <Plus className="w-3 h-3 shrink-0" />
-              <span className="truncate">{t('create_agent', '配置專屬工程代理角色')}</span>
+              <span>{t('specialized_agents', '工程代理角色')}</span>
+              <ChevronDown className={`w-3.5 h-3.5 transition-transform duration-150 ${isAgentsExpanded ? '' : '-rotate-90'}`} />
             </button>
+
+            {isAgentsExpanded && (
+              <div className="mt-1 space-y-1">
+                <div className="grid grid-cols-2 gap-1">
+                  {personas.map((p) => {
+                    const isSelected = p.id === selectedPersonaId;
+                    const isDefault = ['assistant', 'coder', 'researcher', 'sysadmin'].includes(p.id);
+                    const displayName = t(`persona_${p.id}_name`, p.name);
+                    const displayDesc = t(`persona_${p.id}_desc`, p.description);
+                    return (
+                      <div key={p.id} className="relative group/persona">
+                        <button
+                          onClick={() => onSelectPersona(p.id)}
+                          title={`${displayName}\n${displayDesc}`}
+                          className={`w-full px-2 py-1.5 rounded-md text-left text-xs transition-colors flex items-center gap-1.5 border ${
+                            isSelected
+                              ? 'bg-white/[0.08] border-white/[0.16] text-zinc-100 font-medium'
+                              : 'bg-transparent border-transparent text-zinc-400 hover:bg-white/[0.04] hover:text-zinc-200'
+                          }`}
+                        >
+                          <span className={`shrink-0 ${isSelected ? 'text-zinc-100' : 'text-zinc-500'}`}>
+                            {getPersonaIcon(p.icon)}
+                          </span>
+                          <span className="truncate text-[11px] pr-3">{displayName}</span>
+                        </button>
+                        {!isDefault && onDeletePersona && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              if (window.confirm(t('confirm_delete_persona', '確定要刪除自訂角色「{name}」嗎？').replace('{name}', displayName))) {
+                                onDeletePersona(p.id);
+                              }
+                            }}
+                            className="absolute right-1 top-1/2 -translate-y-1/2 p-1 rounded text-zinc-500 hover:text-red-400 hover:bg-white/[0.06] opacity-0 group-hover/persona:opacity-100 transition-opacity"
+                            title={t('delete_persona', '刪除自訂角色')}
+                          >
+                            <Trash2 className="w-3 h-3" />
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+                <button
+                  onClick={onOpenNewPersona}
+                  className="w-full py-1 px-2 rounded-md text-[11px] text-zinc-500 hover:text-zinc-200 hover:bg-white/[0.04] flex items-center gap-1.5 transition-colors"
+                >
+                  <Plus className="w-3 h-3 shrink-0" />
+                  <span className="truncate">{t('create_agent', '配置自訂角色')}</span>
+                </button>
+              </div>
+            )}
           </div>
 
           {/* Tab Selector: Sessions vs Bookmarks */}
-          <div className="px-3 pt-2">
-            <div className="grid grid-cols-2 gap-1 p-1 bg-black/25 border border-white/10 rounded-full shadow-[inset_0_1px_3px_rgba(0,0,20,0.35)]">
+          <div className="px-2.5 pt-2">
+            <div className="grid grid-cols-2 gap-1 p-0.5 bg-[#161619] border border-white/[0.06] rounded-lg">
               <button
                 onClick={() => setActiveTab('sessions')}
-                className={`flex items-center justify-center gap-1.5 py-1 text-xs font-medium rounded-full transition-all ${
+                className={`flex items-center justify-center gap-1.5 py-1 text-xs font-medium rounded-md transition-colors ${
                   activeTab === 'sessions'
-                    ? 'glass-button text-white'
-                    : 'text-slate-400 hover:text-slate-200'
+                    ? 'bg-[#242429] text-zinc-100'
+                    : 'text-zinc-400 hover:text-zinc-200'
                 }`}
               >
                 <MessageSquare className="w-3.5 h-3.5 shrink-0" />
@@ -476,30 +519,30 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   setActiveTab('bookmarks');
                   fetchBookmarks();
                 }}
-                className={`flex items-center justify-center gap-1.5 py-1 text-xs font-medium rounded-full transition-all ${
+                className={`flex items-center justify-center gap-1.5 py-1 text-xs font-medium rounded-md transition-colors ${
                   activeTab === 'bookmarks'
-                    ? 'bg-amber-500/20 text-amber-300 border border-amber-500/30 shadow-sm'
-                    : 'text-slate-400 hover:text-slate-200'
+                    ? 'bg-[#242429] text-zinc-100'
+                    : 'text-zinc-400 hover:text-zinc-200'
                 }`}
               >
-                <Star className="w-3.5 h-3.5 fill-amber-400/40 text-amber-400 shrink-0" />
+                <Star className={`w-3.5 h-3.5 shrink-0 ${activeTab === 'bookmarks' ? 'text-amber-400 fill-amber-400/30' : 'text-zinc-400'}`} />
                 <span className="truncate">{t('tab_bookmarks', '收藏清單')}</span>
               </button>
             </div>
           </div>
 
-          {/* Tab Content */}
-          <div className="flex-1 overflow-y-auto px-3 py-2 space-y-1">
+          {/* Session / Bookmark List */}
+          <div className="flex-1 overflow-y-auto px-2.5 py-2 space-y-0.5">
             {activeTab === 'sessions' ? (
               <>
-                <div className="flex items-center justify-between px-1 mb-1">
-                  <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
-                    {searchQuery ? `${t('search_results', '搜尋結果')} (${displayedSessions.length})` : t('session_history', '會話歷程 (Session History)')}
+                <div className="flex items-center justify-between px-1.5 py-1">
+                  <span className="text-[11px] font-medium text-zinc-500">
+                    {searchQuery ? `${t('search_results', '搜尋結果')} (${displayedSessions.length})` : t('session_history', '會話歷程')}
                   </span>
                 </div>
 
                 {displayedSessions.length === 0 ? (
-                  <div className="text-center py-8 text-xs text-slate-400">
+                  <div className="text-center py-8 text-xs text-zinc-500">
                     {searchQuery ? t('no_search_results', '未找到符合的會話') : t('no_history', '尚無歷史會話紀錄')}
                   </div>
                 ) : (
@@ -509,31 +552,31 @@ export const Sidebar: React.FC<SidebarProps> = ({
                       <div
                         key={s.id}
                         onClick={() => onSelectSession(s.id)}
-                        className={`group relative flex items-center justify-between p-2.5 rounded-xl cursor-pointer text-xs transition-all border ${
+                        className={`group relative flex items-center justify-between px-2.5 py-2 rounded-lg cursor-pointer text-[13px] transition-colors ${
                           isActive
-                            ? 'bg-white/[0.08] border-cyan-400/40 text-white font-medium shadow-sm'
-                            : 'border-transparent text-slate-400 hover:bg-white/[0.04] hover:text-slate-200'
+                            ? 'bg-white/[0.08] text-zinc-100 font-medium'
+                            : 'text-zinc-400 hover:bg-white/[0.04] hover:text-zinc-200'
                         }`}
                       >
-                        <div className="flex items-center gap-2 overflow-hidden pr-2">
-                          <MessageSquare className={`w-3.5 h-3.5 shrink-0 ${isActive ? 'text-cyan-400' : 'text-slate-400'}`} />
+                        <div className="flex items-center gap-2 overflow-hidden pr-1">
+                          <MessageSquare className={`w-3.5 h-3.5 shrink-0 ${isActive ? 'text-zinc-200' : 'text-zinc-500'}`} />
                           <span className="truncate">{s.title}</span>
                         </div>
 
-                        <div className="flex items-center gap-1 shrink-0">
+                        <div className="flex items-center gap-0.5 shrink-0">
                           <button
                             type="button"
                             onClick={(e) => handleAiTitle(s.id, e)}
                             disabled={generatingTitleId === s.id}
-                            className="opacity-70 md:opacity-0 group-hover:opacity-100 p-1 hover:text-cyan-300 transition-opacity rounded hover:bg-white/10"
+                            className="opacity-70 md:opacity-0 group-hover:opacity-100 p-1 text-zinc-500 hover:text-zinc-100 transition-opacity rounded hover:bg-white/[0.08]"
                             title={generatingTitleId === s.id ? t('generating_title', 'AI 正在發想標題...') : t('ai_generate_title', 'AI 發想標題')}
                           >
-                            <Sparkles className={`w-3.5 h-3.5 text-cyan-400 ${generatingTitleId === s.id ? 'animate-spin' : ''}`} />
+                            <Sparkles className={`w-3.5 h-3.5 ${generatingTitleId === s.id ? 'animate-spin' : ''}`} />
                           </button>
                           <button
                             type="button"
                             onClick={(e) => onDeleteSession(s.id, e)}
-                            className="opacity-70 md:opacity-0 group-hover:opacity-100 p-1 hover:text-rose-400 transition-opacity rounded hover:bg-white/10 shrink-0"
+                            className="opacity-70 md:opacity-0 group-hover:opacity-100 p-1 text-zinc-500 hover:text-red-400 transition-opacity rounded hover:bg-white/[0.08] shrink-0"
                             title={t('delete_session', '刪除會話')}
                           >
                             <Trash2 className="w-3.5 h-3.5" />
@@ -545,17 +588,16 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 )}
               </>
             ) : (
-              /* Bookmarks Tab Content */
               <>
-                <div className="flex items-center justify-between px-1 mb-1">
-                  <span className="text-[10px] font-bold text-amber-400 uppercase tracking-wider flex items-center gap-1">
-                    <Star className="w-3 h-3 fill-amber-400" />
+                <div className="flex items-center justify-between px-1.5 py-1">
+                  <span className="text-[11px] font-medium text-zinc-500 flex items-center gap-1.5">
+                    <Star className="w-3 h-3 text-amber-400 fill-amber-400/50" />
                     {t('bookmarked_messages', '精選收藏訊息')} ({bookmarks.length})
                   </span>
                 </div>
 
                 {bookmarks.length === 0 ? (
-                  <div className="text-center py-8 text-xs text-slate-500">
+                  <div className="text-center py-8 text-xs text-zinc-500">
                     {t('no_bookmarks', '尚無任何收藏的訊息')}
                   </div>
                 ) : (
@@ -569,22 +611,20 @@ export const Sidebar: React.FC<SidebarProps> = ({
                           onSelectSession(bm.session_id);
                         }
                       }}
-                      className="group/bm p-2.5 rounded-xl bg-white/[0.02] hover:bg-white/[0.06] border border-amber-500/20 hover:border-amber-500/50 cursor-pointer transition-all space-y-1 relative"
+                      className="group/bm p-2.5 rounded-lg bg-[#161619] hover:bg-[#1B1B1F] border border-white/[0.07] hover:border-white/[0.14] cursor-pointer transition-colors space-y-1 relative"
                     >
-                      <div className="flex items-center justify-between text-[10px] text-amber-300/80">
-                        <span className="font-semibold truncate max-w-[130px]">
+                      <div className="flex items-center justify-between text-[11px] text-zinc-400">
+                        <span className="font-medium text-zinc-200 truncate max-w-[125px]">
                           {bm.session_title || t('session_record', '會話紀錄')}
                         </span>
-                        <div className="flex items-center gap-1.5">
-                          <span className="text-[10px] text-slate-400 font-mono">
+                        <div className="flex items-center gap-1">
+                          <span className="text-[10px] text-zinc-500 font-mono">
                             {bm.created_at ? bm.created_at.substring(5, 16).replace('T', ' ') : ''}
                           </span>
                           <button
                             onClick={async (e) => {
                               e.stopPropagation();
                               try {
-                                // The parent handler performs the toggle and bumps bookmarkVersion, which reloads
-                                // this list. Toggling here as well switched the bookmark straight back on.
                                 if (onBookmarkToggle) {
                                   await onBookmarkToggle(bm.id);
                                 } else {
@@ -595,14 +635,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
                                 console.error('Failed to unbookmark:', err);
                               }
                             }}
-                            className="p-1 rounded hover:bg-white/10 text-amber-400 hover:text-rose-400 opacity-80 group-hover/bm:opacity-100 transition-colors"
+                            className="p-0.5 rounded hover:bg-white/[0.08] text-amber-400 hover:text-red-400 opacity-80 group-hover/bm:opacity-100 transition-colors"
                             title={t('unbookmark_message', '取消收藏')}
                           >
-                            <Star className="w-3.5 h-3.5 fill-amber-400" />
+                            <Star className="w-3 h-3 fill-amber-400" />
                           </button>
                         </div>
                       </div>
-                      <p className="text-xs text-slate-300 line-clamp-2 leading-snug">
+                      <p className="text-xs text-zinc-400 line-clamp-2 leading-snug">
                         {bm.content || (bm.thought ? `[${t('thought_tag', '思考')}] ${bm.thought}` : t('no_content', '(無內容)'))}
                       </p>
                     </div>
@@ -612,17 +652,16 @@ export const Sidebar: React.FC<SidebarProps> = ({
             )}
           </div>
 
-          {/* Bottom Bar Settings */}
-          <div className="p-3 border-t border-white/[0.08] flex items-center justify-between">
+          {/* Bottom Settings Row */}
+          <div className="p-2.5 border-t border-white/[0.06]">
             <button
               onClick={onOpenSettings}
-              className="flex-1 py-2 px-3 rounded-full glass-button text-xs font-medium text-slate-300 hover:text-white flex items-center justify-center gap-2 transition-all hover:border-cyan-400/30"
+              className="w-full px-2.5 py-2 rounded-lg text-[13px] font-medium text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.05] flex items-center gap-2.5 transition-colors"
             >
-              <SettingsIcon className="w-3.5 h-3.5 text-cyan-400" />
-              <span>{t('system_settings', '模型與系統配置 (Settings)')}</span>
+              <SettingsIcon className="w-4 h-4 text-zinc-400 shrink-0" />
+              <span className="truncate">{t('system_settings', '模型與系統配置')}</span>
             </button>
           </div>
-
         </div>
       </aside>
     </>

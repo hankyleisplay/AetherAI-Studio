@@ -45,12 +45,23 @@ async def lifespan(app: FastAPI):
         print(f"[Media] Startup warning: {e}")
     desktop_watch = asyncio.create_task(desktop_session.watch())
     # Using a local Ollama model should not require starting Ollama by hand: bring it up in the background
+    # and pre-warm the configured model into VRAM/RAM so the first chat prompt responds immediately.
     ollama_start = None
     try:
         saved_cfg = db.get_setting("active_model_config") or {}
         if (saved_cfg.get("provider") or "ollama") == "ollama":
-            ollama_start = asyncio.create_task(
-                ollama_manager.ensure_running(saved_cfg.get("base_url") or "http://127.0.0.1:11434"))
+            async def _startup_ollama_and_warm():
+                base_u = saved_cfg.get("base_url") or "http://127.0.0.1:11434"
+                res = await ollama_manager.ensure_running(base_u)
+                model_n = (saved_cfg.get("model") or "").strip()
+                if model_n and res.get("status") in ("running", "started"):
+                    await ollama_manager.warmup_model(
+                        res.get("base_url") or base_u,
+                        model_n,
+                        saved_cfg.get("context_window") or 4096,
+                    )
+
+            ollama_start = asyncio.create_task(_startup_ollama_and_warm())
     except Exception as e:
         print(f"[Ollama] Startup warning: {e}")
     yield
@@ -192,6 +203,7 @@ class ProjectSelectPayload(BaseModel):
 class TerminalExecPayload(BaseModel):
     command: str
     project: Optional[str] = None
+    shell: Optional[str] = None
 
 class SessionCreate(BaseModel):
     title: Optional[str] = "新對話"
@@ -331,6 +343,14 @@ async def get_active_model_config():
 @app.post("/api/models/active")
 async def save_active_model_config(config: ModelConfig):
     db.set_setting("active_model_config", config.model_dump())
+    if config.provider == "ollama" and (config.model or "").strip():
+        asyncio.create_task(
+            ollama_manager.warmup_model(
+                config.base_url or "http://127.0.0.1:11434",
+                config.model,
+                config.context_window or 4096,
+            )
+        )
     return {"status": "saved", "config": config.model_dump()}
 
 # Model Testing & Discovery
@@ -352,6 +372,26 @@ class OllamaPullPayload(BaseModel):
 def _active_ollama_base(override: Optional[str] = None) -> str:
     saved = db.get_setting("active_model_config") or {}
     return override or saved.get("base_url") or "http://127.0.0.1:11434"
+
+@app.get("/api/ollama/logs")
+async def ollama_logs(limit: int = 120):
+    return {
+        "lines": ollama_manager.get_recent_logs(max(1, min(limit, 250))),
+        "status": ollama_manager.get_runtime_status(),
+    }
+
+
+@app.get("/api/ollama/logs/stream")
+async def ollama_logs_stream():
+    async def log_gen():
+        for ln in ollama_manager.get_recent_logs(60):
+            yield {"event": "line", "data": json.dumps({"text": ln}, ensure_ascii=False)}
+        yield {"event": "status", "data": json.dumps(ollama_manager.get_runtime_status(), ensure_ascii=False)}
+        async for ln in ollama_manager.subscribe_logs():
+            yield {"event": "line", "data": json.dumps({"text": ln}, ensure_ascii=False)}
+
+    return EventSourceResponse(log_gen())
+
 
 @app.get("/api/ollama/status")
 async def ollama_status(base_url: Optional[str] = None):
@@ -501,8 +541,12 @@ async def chat_stream(request: ChatRequest):
             )
 
     if active_config.provider == "ollama":
-        # Bring up a local Ollama that is installed but not running (no-op when it already answers)
-        await ollama_manager.ensure_running(active_config.base_url)
+        # Skip the extra /api/version round-trip if we already confirmed Ollama is up recently
+        from backend.app.llm.provider import _OLLAMA_BASE_CACHE
+        c_key = (active_config.base_url or "").strip().rstrip("/")
+        cached = _OLLAMA_BASE_CACHE.get(c_key)
+        if not cached or cached[0] <= time.time():
+            await ollama_manager.ensure_running(active_config.base_url)
 
     # Validate that an active model is configured
     if not active_config.model or not active_config.model.strip():
@@ -593,9 +637,16 @@ async def chat_stream(request: ChatRequest):
                     "data": json.dumps(ev, ensure_ascii=False)
                 }
 
-            # Generate insightful AI title for new sessions
+            # Derive instant title for Ollama (avoids post-turn LLM latency and KV-cache eviction); use AI title for cloud providers
             if needs_ai_title:
-                ai_title = await generate_ai_session_title(session_id, request.message, active_config)
+                if active_config.provider == "ollama":
+                    import re as _re
+                    clean_snippet = _re.sub(r"\s+", " ", (request.message or "").strip())
+                    ai_title = clean_snippet[:14] + ("…" if len(clean_snippet) > 14 else "")
+                    if ai_title:
+                        db.update_session(session_id, title=ai_title)
+                else:
+                    ai_title = await generate_ai_session_title(session_id, request.message, active_config)
                 if ai_title:
                     yield {
                         "event": "session_title",
@@ -967,81 +1018,257 @@ async def delete_message_endpoint(message_id: str):
 
 # ================= Workspace File Explorer & Artifacts =================
 
+WORKSPACE_SKIP_DIRS = {
+    ".git", ".hg", ".svn", "node_modules", "__pycache__", ".venv", "venv", "env",
+    "target", "dist", "build", "out", ".next", ".nuxt", ".cache", ".pytest_cache",
+    ".mypy_cache", ".ruff_cache", "coverage", ".idea", ".vscode", "vendor", "bin", "obj",
+}
+MAX_PREVIEW_BYTES = 512 * 1024
+
+
+def _fast_count_files(root: Path, cap: int = 2000, time_budget_s: float = 0.12) -> tuple[int, bool]:
+    """Count non-hidden files under root while pruning heavy dependency/build folders."""
+    count = 0
+    deadline = time.monotonic() + time_budget_s
+    try:
+        for _dirpath, dirnames, filenames in os.walk(str(root)):
+            dirnames[:] = [d for d in dirnames if d not in WORKSPACE_SKIP_DIRS and not d.startswith(".")]
+            for name in filenames:
+                if not name.startswith("."):
+                    count += 1
+                    if count >= cap:
+                        return cap, True
+            if time.monotonic() > deadline:
+                return count, True
+    except Exception:
+        return count, False
+    return count, False
+
+
+def _resolve_workspace_base(project: Optional[str] = None) -> Path:
+    return get_effective_workspace_dir(project).resolve() if project else settings.workspace_dir.resolve()
+
+
 @app.get("/api/workspace/files")
-async def list_workspace_files(subpath: str = ""):
-    base = settings.workspace_dir.resolve()
-    target_dir = (base / subpath).resolve() if subpath else base
+async def list_workspace_files(
+    subpath: str = "",
+    q: str = "",
+    recursive: bool = False,
+    limit: int = 300,
+    offset: int = 0,
+    structured: bool = False,
+    project: Optional[str] = None,
+):
+    base = _resolve_workspace_base(project)
+    clean_sub = (subpath or "").strip().strip("/\\")
+    target_dir = (base / clean_sub).resolve() if clean_sub else base
     if not target_dir.is_relative_to(base):
         raise HTTPException(status_code=403, detail="Access denied: Path escapes workspace")
-    if not target_dir.exists():
+
+    rel_sub = "" if target_dir == base else target_dir.relative_to(base).as_posix()
+    parent_path = None if target_dir == base else ("" if "/" not in rel_sub else rel_sub.rsplit("/", 1)[0])
+    limit = max(1, min(int(limit or 300), 1000))
+    offset = max(0, int(offset or 0))
+
+    if not target_dir.exists() or not target_dir.is_dir():
+        if structured:
+            return {
+                "items": [],
+                "total": 0,
+                "has_more": False,
+                "truncated": False,
+                "current_path": rel_sub,
+                "parent_path": parent_path,
+                "root_name": base.name,
+            }
         return []
-    
-    file_list = []
-    try:
+
+    query = (q or "").strip().lower()
+
+    def _entry_record(full_path: Path, is_dir: bool, stat_obj: os.stat_result) -> Dict[str, Any]:
+        return {
+            "name": full_path.name,
+            "path": full_path.relative_to(base).as_posix(),
+            "size": 0 if is_dir else int(stat_obj.st_size),
+            "is_dir": is_dir,
+            "mtime": int(stat_obj.st_mtime),
+            "extension": "" if is_dir else full_path.suffix.lower().lstrip("."),
+        }
+
+    def _collect() -> Dict[str, Any]:
+        if query:
+            matches: List[Dict[str, Any]] = []
+            scanned = 0
+            timed_out = False
+            hit_cap = False
+            max_matches = max(offset + limit + 200, 1000)
+            deadline = time.monotonic() + 1.5
+            for root, dirs, files in os.walk(str(target_dir)):
+                dirs[:] = [d for d in dirs if d not in WORKSPACE_SKIP_DIRS and not d.startswith(".")]
+                root_path = Path(root)
+                for d in dirs:
+                    scanned += 1
+                    full_d = root_path / d
+                    rel_d = full_d.relative_to(base).as_posix()
+                    if query in d.lower() or query in rel_d.lower():
+                        try:
+                            matches.append(_entry_record(full_d, True, full_d.stat()))
+                        except OSError:
+                            continue
+                for f in files:
+                    if f.startswith("."):
+                        continue
+                    scanned += 1
+                    full_f = root_path / f
+                    rel_f = full_f.relative_to(base).as_posix()
+                    if query in f.lower() or query in rel_f.lower():
+                        try:
+                            matches.append(_entry_record(full_f, False, full_f.stat()))
+                        except OSError:
+                            continue
+                    if scanned >= 15000 or len(matches) >= max_matches:
+                        hit_cap = True
+                        break
+                if hit_cap or scanned >= 15000:
+                    hit_cap = True
+                    break
+                if time.monotonic() > deadline:
+                    timed_out = True
+                    break
+            matches.sort(key=lambda x: (not x["is_dir"], x["path"].lower()))
+            total = len(matches)
+            page = matches[offset:offset + limit]
+            has_more = offset + limit < total
+            return {
+                "items": page,
+                "total": total,
+                "has_more": has_more,
+                "truncated": bool(timed_out or hit_cap or has_more),
+            }
+
+        if structured and not recursive:
+            entries: List[Dict[str, Any]] = []
+            with os.scandir(str(target_dir)) as it:
+                for entry in it:
+                    name = entry.name
+                    if name.startswith("."):
+                        continue
+                    try:
+                        is_dir = entry.is_dir(follow_symlinks=False)
+                        if is_dir and name in WORKSPACE_SKIP_DIRS:
+                            continue
+                        st = entry.stat(follow_symlinks=False)
+                        entries.append(_entry_record(Path(entry.path), is_dir, st))
+                    except OSError:
+                        continue
+            entries.sort(key=lambda x: (not x["is_dir"], x["name"].lower()))
+            total = len(entries)
+            page = entries[offset:offset + limit]
+            return {
+                "items": page,
+                "total": total,
+                "has_more": offset + limit < total,
+                "truncated": False,
+            }
+
+        # Bounded recursive listing for explicit recursive=True or legacy callers
+        collected: List[Dict[str, Any]] = []
+        collect_cap = max(offset + limit + 1, 500 if not structured else offset + limit + 1)
+        timed_out = False
+        hit_cap = False
+        deadline = time.monotonic() + 1.5
         for root, dirs, files in os.walk(str(target_dir)):
-            dirs[:] = [d for d in dirs if not d.startswith(".") and d != "__pycache__" and d != "node_modules"]
+            dirs[:] = [d for d in dirs if d not in WORKSPACE_SKIP_DIRS and not d.startswith(".")]
+            root_path = Path(root)
             for d in dirs:
-                full_d = Path(root) / d
-                rel_d = full_d.relative_to(base).as_posix()
-                file_list.append({
-                    "name": d,
-                    "path": rel_d,
-                    "size": 0,
-                    "is_dir": True,
-                    "mtime": int(full_d.stat().st_mtime),
-                    "extension": ""
-                })
+                full_d = root_path / d
+                try:
+                    collected.append(_entry_record(full_d, True, full_d.stat()))
+                except OSError:
+                    continue
+                if len(collected) >= collect_cap:
+                    hit_cap = True
+                    break
+            if hit_cap:
+                break
             for f in files:
                 if f.startswith("."):
                     continue
-                full_f = Path(root) / f
-                rel_f = full_f.relative_to(base).as_posix()
-                stat = full_f.stat()
-                file_list.append({
-                    "name": f,
-                    "path": rel_f,
-                    "size": stat.st_size,
-                    "is_dir": False,
-                    "mtime": int(stat.st_mtime),
-                    "extension": full_f.suffix.lower().lstrip(".")
-                })
+                full_f = root_path / f
+                try:
+                    collected.append(_entry_record(full_f, False, full_f.stat()))
+                except OSError:
+                    continue
+                if len(collected) >= collect_cap:
+                    hit_cap = True
+                    break
+            if hit_cap:
+                break
+            if time.monotonic() > deadline:
+                timed_out = True
+                break
+        collected.sort(key=lambda x: (not x["is_dir"], x["name"].lower()))
+        total = len(collected)
+        page = collected[offset:offset + limit]
+        has_more = offset + limit < total
+        return {
+            "items": page,
+            "total": total,
+            "has_more": has_more,
+            "truncated": bool(timed_out or hit_cap or has_more),
+        }
+
+    try:
+        result = await asyncio.to_thread(_collect)
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
-    file_list.sort(key=lambda x: (not x["is_dir"], x["name"].lower()))
-    return file_list
+    if structured:
+        return {
+            **result,
+            "current_path": rel_sub,
+            "parent_path": parent_path,
+            "root_name": base.name,
+        }
+    return result["items"]
+
 
 @app.get("/api/workspace/file")
-async def get_workspace_file(path: str, raw: bool = False):
-    base = settings.workspace_dir.resolve()
+async def get_workspace_file(path: str, raw: bool = False, project: Optional[str] = None):
+    base = _resolve_workspace_base(project)
     target = (base / path).resolve()
     if not target.is_relative_to(base):
         raise HTTPException(status_code=403, detail="Access denied: Path escapes workspace")
     if not target.exists() or not target.is_file():
         raise HTTPException(status_code=404, detail=f"File '{path}' not found")
-    
+
     ext = target.suffix.lower()
     img_exts = [".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".bmp"]
     if ext in img_exts or raw:
         return FileResponse(str(target), headers=USER_FILE_HEADERS)
-    
+
     try:
-        content = target.read_text(encoding="utf-8", errors="replace")
         stat = target.stat()
+        with open(target, "rb") as fh:
+            raw_bytes = fh.read(MAX_PREVIEW_BYTES + 1)
+        truncated = len(raw_bytes) > MAX_PREVIEW_BYTES
+        content = raw_bytes[:MAX_PREVIEW_BYTES].decode("utf-8", errors="replace")
         return {
             "name": target.name,
             "path": target.relative_to(base).as_posix(),
             "size": stat.st_size,
             "mtime": int(stat.st_mtime),
             "extension": ext.lstrip("."),
-            "content": content
+            "content": content,
+            "truncated": truncated,
         }
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Error reading file: {str(e)}")
 
+
 @app.post("/api/workspace/file")
-async def save_workspace_file(payload: WorkspaceFileSavePayload):
-    base = settings.workspace_dir.resolve()
+async def save_workspace_file(payload: WorkspaceFileSavePayload, project: Optional[str] = None):
+    base = _resolve_workspace_base(project)
     target = (base / payload.path).resolve()
     if not target.is_relative_to(base):
         raise HTTPException(status_code=403, detail="Access denied: Path escapes workspace")
@@ -1052,9 +1279,10 @@ async def save_workspace_file(payload: WorkspaceFileSavePayload):
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Error saving file: {str(e)}")
 
+
 @app.delete("/api/workspace/file")
-async def delete_workspace_file(path: str):
-    base = settings.workspace_dir.resolve()
+async def delete_workspace_file(path: str, project: Optional[str] = None):
+    base = _resolve_workspace_base(project)
     target = (base / path).resolve()
     if not target.is_relative_to(base):
         raise HTTPException(status_code=403, detail="Access denied: Path escapes workspace")
@@ -1275,57 +1503,62 @@ async def browse_folder():
 async def list_projects():
     base = settings.base_workspace_dir.resolve()
     projects_dir = base / 'projects'
-    projects_dir.mkdir(parents=True, exist_ok=True)
-    project_list = []
-    seen_names = set()
-    
-    # Projects the user removed from the list; their folders may still exist on disk
     hidden = set(db.get_setting('hidden_projects') or [])
-
-    # 1. Prioritize custom projects registered in projects_metadata
     projects_meta = db.get_setting('projects_metadata') or {}
-    for name, meta in projects_meta.items():
-        if name in hidden:
-            continue
-        p_path = Path(meta.get('path', '')).resolve()
-        if p_path.exists() and p_path.is_dir():
-            seen_names.add(name)
-            try:
-                f_count = sum(1 for _ in p_path.rglob('*') if _.is_file() and not _.name.startswith('.') and 'node_modules' not in _.parts and '.git' not in _.parts)
-                stat = p_path.stat()
-                mtime = int(stat.st_mtime)
-            except Exception:
-                f_count = 0
-                mtime = 0
-            project_list.append({
-                'name': name,
-                'path': str(p_path),
-                'full_path': str(p_path),
-                'custom': meta.get('custom', True),
-                'file_count': f_count,
-                'updated_at': mtime
-            })
-
-    # 2. Add projects under default workspace/projects
-    try:
-        for entry in os.scandir(str(projects_dir)):
-            if entry.is_dir() and not entry.name.startswith('.') and entry.name not in seen_names and entry.name not in hidden:
-                seen_names.add(entry.name)
-                p_path = Path(entry.path).resolve()
-                f_count = sum(1 for _ in p_path.rglob('*') if _.is_file() and not _.name.startswith('.') and 'node_modules' not in _.parts and '.git' not in _.parts)
-                stat = p_path.stat()
-                project_list.append({
-                    'name': entry.name,
-                    'path': f'projects/{entry.name}',
-                    'full_path': str(p_path),
-                    'custom': False,
-                    'file_count': f_count,
-                    'updated_at': int(stat.st_mtime)
-                })
-    except Exception as e:
-        print(f'[Projects] Scan warning: {e}')
-    project_list.sort(key=lambda x: x['updated_at'], reverse=True)
     active_proj = db.get_setting('active_project')
+
+    def _scan_projects() -> List[Dict[str, Any]]:
+        projects_dir.mkdir(parents=True, exist_ok=True)
+        project_list: List[Dict[str, Any]] = []
+        seen_names = set()
+
+        # 1. Prioritize custom projects registered in projects_metadata
+        for name, meta in projects_meta.items():
+            if name in hidden:
+                continue
+            p_path = Path(meta.get('path', '')).resolve()
+            if p_path.exists() and p_path.is_dir():
+                seen_names.add(name)
+                try:
+                    f_count, f_capped = _fast_count_files(p_path, cap=2000, time_budget_s=0.12)
+                    stat = p_path.stat()
+                    mtime = int(stat.st_mtime)
+                except Exception:
+                    f_count, f_capped, mtime = 0, False, 0
+                project_list.append({
+                    'name': name,
+                    'path': str(p_path),
+                    'full_path': str(p_path),
+                    'custom': meta.get('custom', True),
+                    'file_count': f_count,
+                    'file_count_capped': f_capped,
+                    'updated_at': mtime
+                })
+
+        # 2. Add projects under default workspace/projects
+        try:
+            for entry in os.scandir(str(projects_dir)):
+                if entry.is_dir() and not entry.name.startswith('.') and entry.name not in seen_names and entry.name not in hidden:
+                    seen_names.add(entry.name)
+                    p_path = Path(entry.path).resolve()
+                    f_count, f_capped = _fast_count_files(p_path, cap=2000, time_budget_s=0.12)
+                    stat = p_path.stat()
+                    project_list.append({
+                        'name': entry.name,
+                        'path': f'projects/{entry.name}',
+                        'full_path': str(p_path),
+                        'custom': False,
+                        'file_count': f_count,
+                        'file_count_capped': f_capped,
+                        'updated_at': int(stat.st_mtime)
+                    })
+        except Exception as e:
+            print(f'[Projects] Scan warning: {e}')
+
+        project_list.sort(key=lambda x: x['updated_at'], reverse=True)
+        return project_list
+
+    project_list = await asyncio.to_thread(_scan_projects)
     if active_proj and not any(p['name'] == active_proj for p in project_list):
         active_proj = None
     return {
@@ -1656,6 +1889,7 @@ async def stream_terminal_command(payload: TerminalExecPayload):
     
     project_name = payload.project or db.get_setting('active_project')
     target_cwd = _project_dir(project_name)
+    shell_kind = (payload.shell or '').strip().lower()
 
     env = child_process_env()
 
@@ -1669,18 +1903,40 @@ async def stream_terminal_command(payload: TerminalExecPayload):
             "data": json.dumps({"command": cmd, "cwd": str(target_cwd), "proc_id": proc_id})
         }
         try:
-            proc = subprocess.Popen(
-                shell_command_in(cmd, str(target_cwd)),
-                shell=True,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                cwd=str(target_cwd),
-                env=env,
-                text=True,
-                encoding='utf-8',
-                errors='replace',
-                bufsize=1
-            )
+            if os.name == 'nt' and shell_kind in ('powershell', 'pwsh', 'ps1'):
+                cwd_str = str(target_cwd)
+                safe_cwd = cwd_str.replace("'", "''")
+                ps_cmd = (
+                    "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; "
+                    "$OutputEncoding = [System.Text.Encoding]::UTF8; "
+                    + (f"Set-Location -LiteralPath '{safe_cwd}'; " if cwd_str.startswith("\\\\") else "")
+                    + cmd
+                )
+                proc = subprocess.Popen(
+                    ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", ps_cmd],
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT,
+                    cwd=None if cwd_str.startswith("\\\\") else cwd_str,
+                    env=env,
+                    text=True,
+                    encoding='utf-8',
+                    errors='replace',
+                    bufsize=1,
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                )
+            else:
+                proc = subprocess.Popen(
+                    shell_command_in(cmd, str(target_cwd)),
+                    shell=True,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT,
+                    cwd=str(target_cwd),
+                    env=env,
+                    text=True,
+                    encoding='utf-8',
+                    errors='replace',
+                    bufsize=1
+                )
             active_terminal_processes[proc_id] = proc
             
             loop = asyncio.get_event_loop()
@@ -1756,9 +2012,15 @@ async def get_git_status(project: Optional[str] = None):
             "modified": [],
             "untracked": [],
             "clean": True,
+            "total_changes": 0,
+            "truncated": False,
+            "additions": 0,
+            "deletions": 0,
+            "files": [],
             "path": str(target_dir)
         }
 
+    MAX_GIT_FILES = 300
     try:
         branch_res = await _run(
             ["git", "branch", "--show-current"],
@@ -1773,13 +2035,45 @@ async def get_git_status(project: Optional[str] = None):
         lines = [l for l in status_res.stdout.splitlines() if l.strip()]
         modified = []
         untracked = []
-        for l in lines:
+        status_map: Dict[str, str] = {}
+        for l in lines[:MAX_GIT_FILES]:
             prefix = l[:2]
             fpath = l[3:].strip()
             if prefix.startswith('?') or prefix.endswith('?'):
                 untracked.append(fpath)
+                status_map[fpath] = "untracked"
             else:
                 modified.append(fpath)
+                status_map[fpath] = prefix.strip() or "M"
+
+        # Compute line additions/deletions across unstaged + staged changes
+        file_stats: Dict[str, Dict[str, int]] = {}
+        total_added = 0
+        total_deleted = 0
+        for diff_args in (["git", "diff", "--numstat"], ["git", "diff", "--cached", "--numstat"]):
+            ns_res = await _run(diff_args, capture_output=True, text=True, encoding="utf-8", errors="replace", cwd=str(target_dir), timeout=5)
+            for dl in (ns_res.stdout or "").splitlines():
+                parts = dl.split("\t")
+                if len(parts) >= 3:
+                    a_str, d_str, p_str = parts[0], parts[1], parts[2].strip()
+                    a_val = int(a_str) if a_str.isdigit() else 0
+                    d_val = int(d_str) if d_str.isdigit() else 0
+                    total_added += a_val
+                    total_deleted += d_val
+                    if p_str in status_map:
+                        entry = file_stats.setdefault(p_str, {"added": 0, "removed": 0})
+                        entry["added"] += a_val
+                        entry["removed"] += d_val
+
+        files_detail = []
+        for fpath, st in status_map.items():
+            st_counts = file_stats.get(fpath, {"added": 0, "removed": 0})
+            files_detail.append({
+                "path": fpath,
+                "status": st,
+                "added": st_counts["added"],
+                "removed": st_counts["removed"],
+            })
 
         return {
             "is_git": True,
@@ -1788,6 +2082,10 @@ async def get_git_status(project: Optional[str] = None):
             "untracked": untracked,
             "clean": len(lines) == 0,
             "total_changes": len(lines),
+            "truncated": len(lines) > MAX_GIT_FILES,
+            "additions": total_added,
+            "deletions": total_deleted,
+            "files": files_detail,
             "path": str(target_dir)
         }
     except Exception as e:
@@ -1797,8 +2095,38 @@ async def get_git_status(project: Optional[str] = None):
             "error": str(e),
             "modified": [],
             "untracked": [],
-            "clean": True
+            "clean": True,
+            "total_changes": 0,
+            "truncated": False,
+            "additions": 0,
+            "deletions": 0,
+            "files": []
         }
+
+
+@app.get('/api/git/diff')
+async def get_git_diff(project: Optional[str] = None, path: Optional[str] = None):
+    MAX_DIFF_CHARS = 200_000
+    target_project = project or db.get_setting('active_project')
+    target_dir = _project_dir(target_project)
+    if not (target_dir / '.git').exists():
+        return {"diff": "", "path": path or "", "truncated": False}
+    cmd = ["git", "diff", "HEAD"]
+    if path:
+        cmd.extend(["--", path])
+    try:
+        res = await _run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", cwd=str(target_dir), timeout=8)
+        diff_text = res.stdout or ""
+        if not diff_text and path:
+            # Fallback for unstaged or untracked file diff
+            res2 = await _run(["git", "diff", "--", path], capture_output=True, text=True, encoding="utf-8", errors="replace", cwd=str(target_dir), timeout=8)
+            diff_text = res2.stdout or ""
+        truncated = len(diff_text) > MAX_DIFF_CHARS
+        if truncated:
+            diff_text = diff_text[:MAX_DIFF_CHARS] + "\n\n... [Diff truncated after 200,000 characters to keep UI responsive] ..."
+        return {"diff": diff_text, "path": path or "", "truncated": truncated}
+    except Exception as e:
+        return {"diff": f"Error reading diff: {e}", "path": path or "", "truncated": False}
 
 @app.post('/api/git/commit')
 async def git_commit(payload: GitCommitPayload):

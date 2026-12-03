@@ -1,18 +1,6 @@
-/* Main-app layer of the Aether Liquid Glass design system.
- *
- * Colours, radii and the glass materials live in launcher/ui/liquid-glass.css, shared with the launcher. The
- * .glass-* class names used across the components are aliases of those materials; this file only adds what the
- * main app needs on top (rim layer, entrance animations, math styles, eco-mode overrides).
- */
+/* Main-app layer of the Aether Obsidian Studio design system. */
 @import '../../../launcher/ui/liquid-glass.css';
 
-:root {
-  /* Long reading surfaces with small grey labels: darken the glass a little more than in the launcher */
-  --lg-shade: 0.34;
-}
-
-/* Tailwind shadow utilities (shadow-2xl, shadow-[...]) replace box-shadow and with it the specular rim, so in the
-   main app the rim is drawn by a separate layer that utilities cannot touch. The element keeps only the drop. */
 .glass-panel,
 .glass-hud-card,
 .glass-modal,
@@ -23,58 +11,9 @@
   position: relative;
 }
 
-.glass-panel,
-.glass-hud-card,
-.lg-surface {
-  box-shadow: var(--lg-drop);
-}
-
-.glass-modal,
-.lg-surface-thick {
-  box-shadow: var(--lg-drop-deep);
-}
-
-.glass-panel::before,
-.glass-hud-card::before,
-.lg-surface::before,
-.glass-modal::before,
-.lg-surface-thick::before,
-.glass-button::before,
-.glass-button-primary::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  pointer-events: none;
-  box-shadow: var(--lg-rim);
-}
-
-.glass-modal::before,
-.lg-surface-thick::before {
-  box-shadow: var(--lg-rim-soft);
-}
-
-.glass-button::before {
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.42);
-}
-
-.glass-button-primary::before {
-  box-shadow: inset 0 1.5px 0 rgba(255, 255, 255, 0.7), inset 0 -8px 14px rgba(8, 24, 120, 0.3);
-}
-
-.glass-button {
-  box-shadow: 0 2px 8px rgba(0, 0, 14, 0.22);
-}
-
-.glass-button-primary {
-  box-shadow: 0 8px 22px rgba(47, 155, 255, 0.4);
-}
-
-/* ---------- Entrance animations used by the components ----------
-   (`animate-in fade-in zoom-in-95` come from tailwindcss-animate, which is not installed; without these the
-   menus and dialogs simply popped in.) */
+/* ---------- Entrance animations used by the components ---------- */
 .animate-in {
-  animation: lg-enter 0.22s var(--lg-ease) backwards;
+  animation: lg-enter 0.18s var(--lg-ease) backwards;
 }
 
 .animate-in.fade-in:not(.zoom-in-95) {
@@ -82,11 +21,11 @@
 }
 
 .animate-fade-in {
-  animation: lg-fade 0.22s ease backwards;
+  animation: lg-fade 0.18s ease backwards;
 }
 
 .animate-slide-left {
-  animation: lg-slide-left 0.3s var(--lg-ease) backwards;
+  animation: lg-slide-left 0.24s var(--lg-ease) backwards;
 }
 
 /* ---------- Scrollbars ---------- */
@@ -98,70 +37,40 @@
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.12);
   border-radius: 9999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 255, 255, 0.3);
+  background: rgba(255, 255, 255, 0.24);
 }
 
-/* Pulse animation for thinking state */
-@keyframes liquid-pulse {
-  0%, 100% {
-    transform: scale(1);
-    opacity: 0.45;
-  }
-  50% {
-    transform: scale(1.18);
-    opacity: 0.7;
-  }
-}
-
-.animate-liquid-pulse {
-  animation: liquid-pulse 4s ease-in-out infinite;
-}
-
-/* Live aurora border for active elements */
-@keyframes aurora-border-flow {
-  0%, 100% {
-    border-color: rgba(94, 231, 255, 0.4);
-    box-shadow: 0 0 16px rgba(94, 231, 255, 0.16);
-  }
-  50% {
-    border-color: rgba(167, 139, 250, 0.5);
-    box-shadow: 0 0 24px rgba(167, 139, 250, 0.24);
-  }
-}
-
+/* Subtle active state border */
 .glass-aurora-active {
-  animation: aurora-border-flow 4s ease-in-out infinite;
+  border-color: rgba(255, 255, 255, 0.22);
 }
 
 /* ---------- LaTeX math ---------- */
 .math-inline {
-  font-family: 'Cambria Math', 'STIXGeneral', 'DejaVu Serif', 'Outfit', serif;
+  font-family: 'Cambria Math', 'STIXGeneral', 'DejaVu Serif', serif;
   font-style: italic;
-  color: #7dd3fc;
-  padding: 0 4px;
-  text-shadow: 0 0 8px rgba(56, 189, 248, 0.35);
+  color: #E4E4E7;
+  padding: 0 3px;
   display: inline-flex;
   align-items: center;
   gap: 2px;
 }
 
 .math-block {
-  font-family: 'Cambria Math', 'STIXGeneral', 'DejaVu Serif', 'Outfit', serif;
+  font-family: 'Cambria Math', 'STIXGeneral', 'DejaVu Serif', serif;
   font-style: italic;
-  color: #7dd3fc;
+  color: #F4F4F5;
   text-align: center;
-  padding: 16px 20px;
-  margin: 14px 0;
-  background: linear-gradient(145deg, rgba(94, 231, 255, 0.12), rgba(94, 231, 255, 0.04));
-  border-radius: var(--lg-r-lg);
-  border: 1px solid rgba(94, 231, 255, 0.28);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 4px 20px rgba(0, 0, 14, 0.25);
-  font-size: 1.15em;
-  text-shadow: 0 0 12px rgba(56, 189, 248, 0.3);
+  padding: 14px 18px;
+  margin: 12px 0;
+  background: #111113;
+  border-radius: var(--lg-r-md);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  font-size: 1.1em;
   overflow-x: auto;
 }
 
@@ -240,7 +149,7 @@
 
 .math-roman {
   font-style: normal;
-  font-family: 'Plus Jakarta Sans', sans-serif;
+  font-family: 'Inter', sans-serif;
 }
 
 /* Desktop App Drag Region for frameless desktop clients */
@@ -251,40 +160,4 @@
 
 .desktop-no-drag {
   -webkit-app-region: no-drag;
-}
-
-/* -------------------------------------------------------------
-   Hardware-saving Eco mode (節省硬體效能模式)
-   The shared file turns the glass materials into solid panels; this also strips the blur and glow utilities the
-   components use directly, so low-end machines keep a smooth frame rate while a local model is generating.
-   ------------------------------------------------------------- */
-.eco-mode .glass-panel::before,
-.eco-mode .glass-modal::before,
-.eco-mode .glass-hud-card::before,
-.low-spec .glass-panel::before,
-.low-spec .glass-modal::before {
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12);
-}
-
-.eco-mode [class*="backdrop-blur"],
-.low-spec [class*="backdrop-blur"] {
-  backdrop-filter: none !important;
-  -webkit-backdrop-filter: none !important;
-}
-
-.eco-mode [class*="shadow-[0_0_"],
-.low-spec [class*="shadow-[0_0_"] {
-  box-shadow: none !important;
-}
-
-.eco-mode .glass-aurora-active,
-.low-spec .glass-aurora-active {
-  animation: none !important;
-  border-color: rgba(94, 231, 255, 0.4) !important;
-}
-
-.eco-mode .animate-in,
-.eco-mode .animate-fade-in,
-.eco-mode .animate-slide-left {
-  animation: none !important;
 }
