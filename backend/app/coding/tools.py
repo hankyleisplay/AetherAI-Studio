@@ -9,6 +9,8 @@ Modelled on what makes autonomous coding agents effective:
 
 Every tool returns a ToolResult; `display` carries structured data for the UI (diffs, todos).
 """
+import atexit
+from collections import deque
 import difflib
 import fnmatch
 import json
@@ -17,14 +19,18 @@ import os
 import platform
 import re
 import shutil
+import socket
 import subprocess
+import tempfile
 import threading
 import time
+import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
 from backend.app.config import child_process_env
+from backend.app.coding.browser_verify import verify_page
 
 IGNORED_DIRS = {
     ".git", "node_modules", "__pycache__", ".venv", "venv", "env", ".env", "dist", "build", ".next",
@@ -119,6 +125,36 @@ def _kill_tree(pid: int):
         if IS_WINDOWS:
             subprocess.run(["taskkill", "/F", "/T", "/PID", str(pid)], capture_output=True,
                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+
+
+_BG_LOCK = threading.Lock()
+_BG_TASKS: Dict[str, Dict[str, Any]] = {}
+
+
+def _is_port_open(port: int, host: str = "127.0.0.1") -> bool:
+    try:
+        with socket.create_connection((host, int(port)), timeout=0.3):
+            return True
+    except OSError:
+        return False
+
+
+def stop_all_background_processes() -> int:
+    """Terminate all CodingToolset background processes (dev/static servers, watchers)."""
+    with _BG_LOCK:
+        items = list(_BG_TASKS.values())
+    stopped = 0
+    for item in items:
+        proc = item.get("proc")
+        if proc and proc.poll() is None:
+            _kill_tree(proc.pid)
+            stopped += 1
+    with _BG_LOCK:
+        _BG_TASKS.clear()
+    return stopped
+
+
+atexit.register(stop_all_background_processes)
 
 
 def _to_bool(v: Any) -> bool:
@@ -439,6 +475,14 @@ class CodingToolset:
                 fh.write(content)
             self._mark_read(p)
             rel = self._rel(p)
+            try:
+                from backend.app.services import local_review
+                local_review.record_agent_edit(
+                    self.root, rel, old, content.replace("\r\n", "\n"),
+                    status="modified" if old else "created",
+                )
+            except Exception:
+                pass
             diff = self._diff(old, content.replace("\r\n", "\n"), rel)
             n_lines = content.count("\n") + (0 if content.endswith("\n") or not content else 1)
             verb = "Overwrote" if old else "Created"
@@ -448,12 +492,15 @@ class CodingToolset:
 
         @R("run_command",
            "Run a shell command in the project root (PowerShell on Windows, bash elsewhere): build, test, install, git, run scripts. "
-           "Do not start long-running servers or interactive programs.",
+           "Set background=true (or use background_process) for long-running dev/static servers so it returns immediately with a task_id.",
            {"command": {"type": "string", "description": "The command to run."},
             "timeout": {"type": "integer", "description": "Seconds before the command is killed (default 120, max 600)."},
-            "cwd": {"type": "string", "description": "Working directory relative to the project root (default '.')."}},
+            "cwd": {"type": "string", "description": "Working directory relative to the project root (default '.')."},
+            "background": {"type": "boolean", "description": "Start as a non-blocking background process and return task_id immediately (for servers/watchers)."}},
            ["command"], mutating=True)
-        def run_command(command: str, timeout: int = 120, cwd: str = ".") -> ToolResult:
+        def run_command(command: str, timeout: int = 120, cwd: str = ".", background: bool = False) -> ToolResult:
+            if _to_bool(background):
+                return background_process(action="start", command=command, cwd=cwd)
             workdir = self._resolve(cwd)
             timeout = max(5, min(int(timeout or 120), 600))
             env = child_process_env(CI="1", GIT_PAGER="cat", PAGER="cat", NO_COLOR="1", FORCE_COLOR="0")
@@ -498,8 +545,9 @@ class CodingToolset:
             body = truncate_middle("\n".join(parts) or "(no output)")
             duration = round(time.time() - start, 1)
             if stopped_by == "timeout":
-                return ToolResult(False, f"Command timed out after {timeout}s and was killed. If it is a server or "
-                                         f"watcher, don't run it with run_command.\n{body}",
+                return ToolResult(False, f"Command timed out after {timeout}s and was killed. For long-running dev/static "
+                                         f"servers use `background_process` (action='start') or `run_command(..., background=true)`, "
+                                         f"and for HTML/web apps use `browser_verify`.\n{body}",
                                   {"kind": "command", "command": command, "exit_code": None, "timed_out": True})
             if stopped_by == "cancelled":
                 return ToolResult(False, f"Command was stopped by the user.\n{body}",
@@ -507,6 +555,139 @@ class CodingToolset:
             code = proc.returncode
             return ToolResult(code == 0, f"Exit code {code} ({duration}s)\n{body}",
                               {"kind": "command", "command": command, "exit_code": code, "duration": duration})
+
+        @R("background_process",
+           "Manage non-blocking background processes (dev/static servers like serve, vite, npm run dev, python -m http.server). "
+           "Actions: 'start' (returns task_id immediately once started or port is ready), 'logs', 'list', 'stop'.",
+           {"action": {"type": "string", "enum": ["start", "logs", "list", "stop"]},
+            "command": {"type": "string", "description": "Shell command to start (required for 'start')."},
+            "cwd": {"type": "string", "description": "Working directory relative to project root (default '.')."},
+            "task_id": {"type": "string", "description": "Task id for 'logs' or 'stop' (use 'all' with stop to kill all)."},
+            "wait_seconds": {"type": "number", "description": "Seconds to wait for startup output/port (default 2.5, max 15)."},
+            "wait_for_port": {"type": "integer", "description": "Optional localhost TCP port to wait for before returning."},
+            "tail_lines": {"type": "integer", "description": "Number of recent log lines to return (default 60)."}},
+           ["action"], mutating=True)
+        def background_process(
+            action: str,
+            command: Optional[str] = None,
+            cwd: str = ".",
+            task_id: Optional[str] = None,
+            wait_seconds: float = 2.5,
+            wait_for_port: Optional[int] = None,
+            tail_lines: int = 60,
+        ) -> ToolResult:
+            act = (action or "").strip().lower()
+            if act == "start":
+                cmd_str = (command or "").strip()
+                if not cmd_str:
+                    return ToolResult(False, "action='start' requires 'command'.")
+                workdir = self._resolve(cwd)
+                env = child_process_env(CI="1", GIT_PAGER="cat", PAGER="cat", NO_COLOR="1", FORCE_COLOR="0")
+                proc = subprocess.Popen(
+                    _shell_command(cmd_str),
+                    cwd=str(workdir),
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT,
+                    stdin=subprocess.DEVNULL,
+                    env=env,
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                )
+                buf: deque = deque(maxlen=500)
+                buf_lock = threading.Lock()
+
+                def _pump():
+                    if not proc.stdout:
+                        return
+                    try:
+                        for raw_ln in iter(proc.stdout.readline, b""):
+                            if not raw_ln:
+                                break
+                            clean = re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", _decode(raw_ln)).rstrip("\r\n")
+                            with buf_lock:
+                                buf.append(clean)
+                    except Exception:
+                        pass
+
+                threading.Thread(target=_pump, daemon=True).start()
+                tid = f"bg_{uuid.uuid4().hex[:8]}"
+                with _BG_LOCK:
+                    _BG_TASKS[tid] = {
+                        "id": tid,
+                        "proc": proc,
+                        "command": cmd_str,
+                        "cwd": self._rel(workdir),
+                        "started_at": time.time(),
+                        "lines": buf,
+                        "lock": buf_lock,
+                    }
+
+                budget = min(max(float(wait_seconds if wait_seconds is not None else 2.5), 0.2), 15.0)
+                deadline = time.monotonic() + budget
+                port_ready = False
+                while time.monotonic() < deadline:
+                    if proc.poll() is not None:
+                        break
+                    if wait_for_port and _is_port_open(int(wait_for_port)):
+                        port_ready = True
+                        break
+                    time.sleep(0.15)
+
+                running = proc.poll() is None
+                with buf_lock:
+                    recent = "\n".join(list(buf)[-max(10, int(tail_lines or 60)):])
+                status_line = (
+                    f"Started background task `{tid}` (pid={proc.pid}, running={running}"
+                    + (f", port {wait_for_port} ready={port_ready}" if wait_for_port else "")
+                    + ")."
+                )
+                ok = running or proc.returncode == 0
+                out_text = status_line + (f"\n\nInitial output:\n{truncate_middle(recent, 6000)}" if recent else "")
+                return ToolResult(ok, out_text, {"kind": "action", "text": status_line})
+
+            if act == "list":
+                with _BG_LOCK:
+                    rows = list(_BG_TASKS.values())
+                if not rows:
+                    return ToolResult(True, "No tracked background processes.")
+                lines = []
+                for r in rows:
+                    p = r["proc"]
+                    rc = p.poll()
+                    st = "running" if rc is None else f"exited({rc})"
+                    elapsed = round(time.time() - r["started_at"], 1)
+                    lines.append(f"- {r['id']} | pid={p.pid} | {st} | {elapsed}s | {r['command']}")
+                return ToolResult(True, "\n".join(lines))
+
+            if act == "logs":
+                if not task_id:
+                    return ToolResult(False, "action='logs' requires 'task_id'.")
+                with _BG_LOCK:
+                    item = _BG_TASKS.get(task_id)
+                if not item:
+                    return ToolResult(False, f"Background task '{task_id}' not found.")
+                p = item["proc"]
+                rc = p.poll()
+                st = "running" if rc is None else f"exited({rc})"
+                with item["lock"]:
+                    lines = list(item["lines"])[-max(1, min(int(tail_lines or 60), 300)):]
+                return ToolResult(True, f"[{item['id']} pid={p.pid} {st}]\n" + ("\n".join(lines) or "(no logs yet)"))
+
+            if act == "stop":
+                if not task_id:
+                    return ToolResult(False, "action='stop' requires 'task_id' (or 'all').")
+                if task_id == "all":
+                    n = stop_all_background_processes()
+                    return ToolResult(True, f"Stopped {n} background process(es).")
+                with _BG_LOCK:
+                    item = _BG_TASKS.pop(task_id, None)
+                if not item:
+                    return ToolResult(False, f"Background task '{task_id}' not found.")
+                p = item["proc"]
+                if p.poll() is None:
+                    _kill_tree(p.pid)
+                return ToolResult(True, f"Stopped background task `{task_id}` (pid={p.pid}).")
+
+            return ToolResult(False, f"Unknown background_process action '{action}'. Use start, logs, list, or stop.")
 
         @R("todo_write",
            "Create or update your task plan for multi-step work. Send the complete list every time. "
@@ -590,9 +771,20 @@ class CodingToolset:
                 count = sum(1 for _ in p.rglob("*"))
                 shutil.rmtree(p)
                 return ToolResult(True, f"Deleted directory {self._rel(p)} ({count} entries).")
+            old_deleted = ""
+            try:
+                old_deleted = p.read_bytes().decode("utf-8", errors="replace")
+            except Exception:
+                pass
+            rel_deleted = self._rel(p)
             p.unlink()
             self.state["read_files"].pop(str(p), None)
-            return ToolResult(True, f"Deleted {self._rel(p)}.")
+            try:
+                from backend.app.services import local_review
+                local_review.record_agent_edit(self.root, rel_deleted, old_deleted, None, status="deleted")
+            except Exception:
+                pass
+            return ToolResult(True, f"Deleted {rel_deleted}.")
 
         @R("move_path",
            "Move or rename a file or directory inside the project. Parent folders of the destination are created.",
@@ -606,10 +798,25 @@ class CodingToolset:
             if dst.exists():
                 return ToolResult(False, f"'{self._rel(dst)}' already exists; delete it first or pick another name.")
             dst.parent.mkdir(parents=True, exist_ok=True)
+            was_file = src.is_file()
+            old_moved = ""
+            if was_file:
+                try:
+                    old_moved = src.read_bytes().decode("utf-8", errors="replace")
+                except Exception:
+                    pass
+            rel_src, rel_dst = self._rel(src), self._rel(dst)
             shutil.move(str(src), str(dst))
             if str(src) in self.state["read_files"]:
                 self.state["read_files"][str(dst)] = self.state["read_files"].pop(str(src))
-            return ToolResult(True, f"Moved {self._rel(src)} → {self._rel(dst)}.")
+            if was_file:
+                try:
+                    from backend.app.services import local_review
+                    local_review.record_agent_edit(self.root, rel_src, old_moved, None, status="deleted")
+                    local_review.record_agent_edit(self.root, rel_dst, "", old_moved, status="created")
+                except Exception:
+                    pass
+            return ToolResult(True, f"Moved {rel_src} → {rel_dst}.")
 
         @R("git",
            "Read-only git inspection: 'status', 'diff' (unstaged; set staged=true for staged), 'log' (recent commits), "
@@ -643,7 +850,7 @@ class CodingToolset:
             return ToolResult(res.returncode == 0, truncate_middle(out))
 
         @R("check_syntax",
-           "Quickly check a source file for syntax errors without running it (Python, JSON, JavaScript/TypeScript via node, YAML, TOML). "
+           "Quickly check a source file for syntax errors without running it (Python, JSON, JavaScript/TypeScript via node, YAML, TOML, and inline <script> blocks in HTML). "
            "Use after editing to catch mistakes early.",
            {"path": {"type": "string", "description": "File path relative to the project root."}},
            ["path"])
@@ -675,6 +882,36 @@ class CodingToolset:
                                          creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
                     if res.returncode != 0:
                         return ToolResult(False, _decode(res.stderr).strip())
+                elif ext in (".html", ".htm"):
+                    if not shutil.which("node"):
+                        return ToolResult(True, "Node.js is not installed; inline HTML <script> syntax was not checked.")
+                    scripts = list(re.finditer(r"<script\b([^>]*)>([\s\S]*?)</script>", src, re.I))
+                    checked = 0
+                    for idx_s, m in enumerate(scripts, 1):
+                        attrs, body = m.group(1) or "", (m.group(2) or "").strip()
+                        if re.search(r"\bsrc\s*=", attrs, re.I) or not body:
+                            continue
+                        type_m = re.search(r'\btype\s*=\s*["\']?([^"\'\s>]+)', attrs, re.I)
+                        stype = (type_m.group(1).lower() if type_m else "")
+                        if stype and stype not in ("text/javascript", "application/javascript", "module"):
+                            continue
+                        checked += 1
+                        suffix = ".mjs" if stype == "module" else ".js"
+                        tmp_f = tempfile.NamedTemporaryFile("w", suffix=suffix, encoding="utf-8", delete=False)
+                        try:
+                            tmp_f.write(body)
+                            tmp_f.close()
+                            res = subprocess.run(["node", "--check", tmp_f.name], capture_output=True, timeout=20,
+                                                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                            if res.returncode != 0:
+                                err_txt = _decode(res.stderr).replace(tmp_f.name, f"{rel} <script #{idx_s}>").strip()
+                                return ToolResult(False, err_txt)
+                        finally:
+                            try:
+                                os.unlink(tmp_f.name)
+                            except OSError:
+                                pass
+                    return ToolResult(True, f"{rel}: HTML checked ({checked} inline <script> block(s) passed node --check).")
                 elif ext in (".ts", ".tsx", ".jsx"):
                     return ToolResult(True, "No standalone checker for this type; run the project's type-check / build "
                                             "with run_command (e.g. npx tsc --noEmit).")
@@ -685,6 +922,69 @@ class CodingToolset:
             except Exception as e:
                 return ToolResult(False, f"{rel}: {type(e).__name__}: {e}")
             return ToolResult(True, f"{rel}: no syntax errors.")
+
+        @R("browser_verify",
+           "Verify a web page, HTML game, or dev server in a real headless browser (Edge/Chrome). "
+           "If `path` is given, serves the project folder automatically over loopback HTTP; or pass `url` for a running server. "
+           "Executes optional interactive `actions` (click, key, type, wait, eval), verifies optional `assert_js`, inspects "
+           "DOM/Canvas rendering, and captures runtime JS exceptions and console/network errors.",
+           {"path": {"type": "string", "description": "HTML file path relative to project root (e.g. 'index.html')."},
+            "url": {"type": "string", "description": "Optional http(s):// URL instead of path."},
+            "wait_ms": {"type": "integer", "description": "Initial milliseconds to wait after load (default 600)."},
+            "actions": {"type": "array",
+                        "description": "Steps: [{type:'click',selector:'#start'}, {type:'key',key:'ArrowRight'}, {type:'type',selector:'#in',text:'abc'}, {type:'wait',ms:300}, {type:'eval',js:'...'}].",
+                        "items": {"type": "object"}},
+            "assert_js": {"type": "string", "description": "Optional JS expression that must return truthy after actions."},
+            "screenshot_path": {"type": "string", "description": "Optional relative path to save a PNG screenshot."}},
+           [])
+        def browser_verify(
+            path: Optional[str] = None,
+            url: Optional[str] = None,
+            wait_ms: int = 600,
+            actions: Optional[Any] = None,
+            assert_js: Optional[str] = None,
+            screenshot_path: Optional[str] = None,
+        ) -> ToolResult:
+            resolved_shot = self._resolve(screenshot_path) if screenshot_path else None
+            parsed_actions = actions
+            if isinstance(parsed_actions, str):
+                try:
+                    parsed_actions = json.loads(parsed_actions)
+                except Exception:
+                    return ToolResult(False, "actions must be a valid JSON array of action objects.")
+            res = verify_page(
+                root_dir=self.root,
+                path=path,
+                url=url,
+                wait_ms=int(wait_ms if wait_ms is not None else 600),
+                actions=parsed_actions if isinstance(parsed_actions, list) else None,
+                assert_js=assert_js,
+                screenshot_path=resolved_shot,
+            )
+            lines = [f"Browser Verification ({res.get('browser', 'headless')}): {'PASS' if res.get('ok') else 'FAIL'}"]
+            if res.get("url"):
+                lines.append(f"URL: {res['url']}")
+            if res.get("error"):
+                lines.append(f"Error: {res['error']}")
+            if res.get("title") is not None:
+                lines.append(f"Title: {res.get('title')!r} | HTML: {res.get('html_length', 0)} chars")
+            for c in res.get("canvases") or []:
+                lines.append(f"Canvas #{c['index']} ({c.get('id') or 'no-id'}): {c['width']}x{c['height']}, rendered={c.get('rendered')}")
+            if res.get("action_results"):
+                lines.append("Actions:\n  " + "\n  ".join(res["action_results"]))
+            if res.get("assert_js"):
+                lines.append(f"Assert ({res['assert_js']}): passed={res.get('assert_passed')}, value={res.get('assert_value')!r}")
+            if res.get("exceptions"):
+                lines.append("Uncaught JS Exceptions:\n  - " + "\n  - ".join(res["exceptions"][:10]))
+            if res.get("console_errors"):
+                lines.append("Console Errors:\n  - " + "\n  - ".join(res["console_errors"][:10]))
+            if res.get("failed_requests"):
+                lines.append("Failed Requests:\n  - " + "\n  - ".join(res["failed_requests"][:10]))
+            if res.get("dom_text"):
+                lines.append(f"Visible Text: {res['dom_text']}")
+            if res.get("screenshot"):
+                lines.append(f"Screenshot: {self._rel(Path(res['screenshot']))}")
+            return ToolResult(bool(res.get("ok")), truncate_middle("\n".join(lines)), {"kind": "action", "text": lines[0]})
 
         @R("web_fetch",
            "Fetch a web page (documentation, an API reference, a GitHub file) and return its readable text.",
@@ -884,6 +1184,11 @@ class CodingToolset:
         p.write_bytes((after.replace("\n", "\r\n") if crlf else after).encode("utf-8"))
         self._mark_read(p)
         rel = self._rel(p)
+        try:
+            from backend.app.services import local_review
+            local_review.record_agent_edit(self.root, rel, before, after, status="modified")
+        except Exception:
+            pass
         diff = self._diff(before, after, rel)
         added = sum(1 for ln in diff.splitlines() if ln.startswith("+") and not ln.startswith("+++"))
         removed = sum(1 for ln in diff.splitlines() if ln.startswith("-") and not ln.startswith("---"))

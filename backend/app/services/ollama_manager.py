@@ -297,6 +297,11 @@ async def ensure_running(base_url: str, wait: bool = True) -> Dict[str, Any]:
             await asyncio.sleep(0.4)
             found = await reachable_base(base_url, timeout=1.0)
             if found:
+                try:
+                    from backend.app.llm.provider import clear_probe_cache
+                    clear_probe_cache()
+                except Exception:
+                    pass
                 _emit_log(f"[Aether] Ollama 引擎已就緒於 {found}")
                 return {"status": "started", "base_url": found, "started_by_aether": True}
             if _started is not None and _started.poll() is not None:
@@ -332,6 +337,7 @@ async def warmup_model(base_url: str, model: str, context_window: int = 4096) ->
     try:
         found = await reachable_base(base_url, timeout=2.0)
         if not found:
+            _WARMING_UP = False
             _emit_log(f"[Aether] 無法連線 Ollama，略過模型 {model} 預熱")
             return False
         timeout = httpx.Timeout(90.0, connect=3.0)
@@ -348,11 +354,14 @@ async def warmup_model(base_url: str, model: str, context_window: int = 4096) ->
             if resp.status_code == 200:
                 elapsed = time.monotonic() - t0
                 _WARMED_KEY = (found.rstrip("/"), model, num_ctx)
+                _WARMING_UP = False
                 _emit_log(f"[Aether] 模型 {model} 預熱完成，已常駐記憶體 ({elapsed:.1f}s)")
                 return True
+            _WARMING_UP = False
             _emit_log(f"[Aether] 模型 {model} 預熱返回 HTTP {resp.status_code}")
             return False
     except Exception as e:
+        _WARMING_UP = False
         _emit_log(f"[Aether] 模型 {model} 預熱異常：{e}")
         return False
     finally:

@@ -154,6 +154,7 @@ export interface ModelConfig {
   max_tokens: number;
   context_window?: number;
   think?: boolean;
+  speed_boost?: boolean;
 }
 
 export interface HardwareIssue {

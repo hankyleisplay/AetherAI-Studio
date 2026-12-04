@@ -19,10 +19,35 @@ class ModelConfig(BaseModel):
     max_tokens: int = 8192
     context_window: int = 16384
     think: Optional[bool] = None
+    speed_boost: bool = False
 
 OLLAMA_KEEP_ALIVE = "30m"
 _OLLAMA_BASE_CACHE: Dict[str, tuple] = {}
 OLLAMA_BASE_CACHE_TTL = 30.0
+
+# Shared keep-alive HTTP client pool keyed by (loop_id, use_direct, timeout_s, connect_s)
+# so multi-step Agent loops reuse warm TCP/TLS connections across iterations.
+_HTTP_POOL: Dict[tuple, tuple] = {}
+
+
+def _get_http_client(base_url: str, timeout_s: float = 180.0, connect_s: float = 10.0) -> httpx.AsyncClient:
+    loop = asyncio.get_running_loop()
+    use_direct = bool(direct_connection_kwargs(base_url))
+    key = (id(loop), use_direct, timeout_s, connect_s)
+    for k, (lref, _cl) in list(_HTTP_POOL.items()):
+        if lref.is_closed():
+            _HTTP_POOL.pop(k, None)
+    hit = _HTTP_POOL.get(key)
+    if hit and not hit[1].is_closed:
+        return hit[1]
+    opts = {"trust_env": False} if use_direct else {}
+    client = httpx.AsyncClient(
+        timeout=httpx.Timeout(timeout_s, connect=connect_s),
+        limits=httpx.Limits(max_keepalive_connections=16, max_connections=32, keepalive_expiry=60.0),
+        **opts,
+    )
+    _HTTP_POOL[key] = (loop, client)
+    return client
 
 # Short-lived probe results, shared so concurrent model-list requests cost one round trip.
 PROBE_TTL_OK = 8.0
@@ -427,7 +452,8 @@ class UnifiedLLMClient:
         thought_buffer = ""
 
         timeout = httpx.Timeout(120.0, connect=10.0)
-        async with httpx.AsyncClient(timeout=timeout, **direct_connection_kwargs(self.config.base_url)) as client:
+        from contextlib import nullcontext
+        async with nullcontext(_get_http_client(self.config.base_url, 120.0, 10.0)) as client:
             try:
                 async with client.stream("POST", url, headers=headers, json=payload) as response:
                     if response.status_code != 200:
@@ -589,6 +615,10 @@ class UnifiedLLMClient:
         else:
             options["num_predict"] = min(4096, options["num_ctx"])
 
+        if getattr(self.config, "speed_boost", False):
+            options["num_batch"] = 512
+            options["top_k"] = min(int(options.get("top_k", 40)), 25)
+
         payload = {
             "model": self.config.model,
             "messages": sanitized_messages,
@@ -600,12 +630,14 @@ class UnifiedLLMClient:
         }
         if self.config.think is not None:
             payload["think"] = bool(self.config.think)
+        elif getattr(self.config, "speed_boost", False):
+            payload["think"] = False
         if tools:
             # Ollama accepts tools schema directly in recent versions
             payload["tools"] = tools
 
-        timeout = httpx.Timeout(180.0, connect=10.0)
-        async with httpx.AsyncClient(timeout=timeout, **direct_connection_kwargs(self.config.base_url)) as client:
+        from contextlib import nullcontext
+        async with nullcontext(_get_http_client(self.config.base_url, 180.0, 10.0)) as client:
             # Reuse recently verified base URL to skip an extra /api/version round-trip per message
             cache_key = (self.config.base_url or "").strip().rstrip("/")
             now = time.time()

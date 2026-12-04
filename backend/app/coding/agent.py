@@ -103,7 +103,10 @@ MODE_GUIDANCE = {
 
 class CodingAgent:
     def __init__(self, config: ModelConfig, session_id: str, project: Optional[str] = None,
-                 execution_mode: str = "auto", language: str = "zh-TW"):
+                 execution_mode: str = "auto", language: str = "zh-TW", speed_boost: bool = False):
+        self.speed_boost = bool(speed_boost or getattr(config, "speed_boost", False))
+        if self.speed_boost and config.provider == "ollama" and config.think is None:
+            config = config.model_copy(update={"think": False})
         self.config = config
         self.client = UnifiedLLMClient(config)
         self.session_id = session_id
@@ -158,9 +161,11 @@ class CodingAgent:
         except Exception:
             pass
         tree = self.tools.execute("list_dir", {"path": ".", "depth": 1}).output
-        return "\n".join(lines) + "\n\nTop-level contents:\n" + truncate_middle(tree, 3000)
+        tree_cap = 1400 if self.speed_boost else 3000
+        return "\n".join(lines) + "\n\nTop-level contents:\n" + truncate_middle(tree, tree_cap)
 
     def _project_instructions(self) -> str:
+        instr_cap = 3500 if self.speed_boost else 6000
         for name in PROJECT_INSTRUCTION_FILES:
             p = self.root / name
             if p.is_file():
@@ -168,32 +173,39 @@ class CodingAgent:
                     body = p.read_text(encoding="utf-8", errors="replace")
                 except OSError:
                     continue
-                return f"\n\n# Project instructions ({name})\n{truncate_middle(body, 6000)}"
+                return f"\n\n# Project instructions ({name})\n{truncate_middle(body, instr_cap)}"
         return ""
 
     def _system_prompt(self) -> str:
+        speed_note = (
+            "\n- 1.5x Acceleration Mode: Work at maximum efficiency — batch independent "
+            "read_file/glob/grep/list_dir calls in the same turn, skip redundant narration and todo lists "
+            "for straightforward tasks, make decisive edits, and finish with a concise summary."
+            if self.speed_boost else ""
+        )
         return f"""You are Aether Code, an autonomous software engineering agent working directly in the user's project through tools.
 
 # How to work
 1. Understand before changing: use glob / grep / list_dir to locate the relevant code, then read_file the parts you need. Never guess file contents or APIs.
 2. For tasks with several steps, call todo_write with a short plan first and keep it updated as you go.
 3. Make focused changes with edit_file (exact string replacement) or multi_edit for several changes to one file. Use write_file only for new files or full rewrites. Match the surrounding code style.
-4. Verify your work: check_syntax right after editing, then run the project's tests, build or the script itself with run_command. If something fails, read the error, fix the cause and run it again.
-   Use git (status / diff) to review what you changed; web_search and web_fetch when you need documentation.
+4. Verify your work: check_syntax right after editing (supports Python, JS, JSON, and inline <script> in .html).
+   - For HTML/CSS/JS pages, interactive browser games, or web apps: use `browser_verify` (passing `path="index.html"` or a running server `url`, plus interactive `actions` like click/key/wait/eval and `assert_js`) to run real headless browser verification instead of leaving manual verification to the user.
+   - For build/test suites: run them with `run_command`. Use git (status / diff) to review what you changed; web_search and web_fetch when you need documentation.
 5. Keep going until the task is complete. When you are done, reply WITHOUT calling a tool: summarise what changed (files and why) and how you verified it. Be concise.
 
 # Rules
 - All paths are relative to the project root. Stay inside it.
 - Read a file before editing it. If an edit fails, re-read the file and copy the exact text.
 - Never print entire files back to the user; refer to file paths and lines instead.
-- Do not start servers or interactive programs with run_command; they would block until timeout.
+- Never start long-running dev/static servers (`serve`, `npm run dev`, `vite`, `python -m http.server`, `uvicorn`) via blocking `run_command` — they will hit the timeout. Use `background_process` (`action="start"`, `wait_for_port=...`) or `run_command(..., background=true)`, verify with `browser_verify`, then `background_process(action="stop", task_id=...)`.
 - Don't run destructive commands (deleting data, force-pushing, resetting git history) unless the user explicitly asked.
 - Never make tests pass by weakening, changing the expected values of, or deleting tests, or by removing existing functionality. When a test fails, fix the code under test unless the user asked you to change the test.
 - To ADD code (a new function, method or test), insert it next to the existing code: use an old_string that ends where the new code should go and repeat that text at the start of new_string. Do not replace existing definitions.
 - If a tool call keeps failing the same way, change approach instead of repeating it.
 - Call tools through the native tool interface. Only if that is unavailable, write exactly one call per block as
   <tool_call>{{"name": "read_file", "arguments": {{"path": "src/app.py"}}}}</tool_call>
-- {MODE_GUIDANCE[self.mode]}
+- {MODE_GUIDANCE[self.mode]}{speed_note}
 - {self.text['lang']}
 
 # Environment
@@ -218,8 +230,9 @@ class CodingAgent:
         if self._size(msgs) <= budget:
             return msgs
         # 1) Trim old tool outputs, keeping the most recent ones intact
+        keep_recent = 3 if self.speed_boost else KEEP_RECENT_TOOL_OUTPUTS
         tool_idx = [i for i, m in enumerate(msgs) if m.get("role") == "tool"]
-        for i in tool_idx[:-KEEP_RECENT_TOOL_OUTPUTS]:
+        for i in tool_idx[:-keep_recent]:
             c = msgs[i].get("content") or ""
             if len(c) > 300:
                 msgs[i]["content"] = c[:300] + "\n[older output trimmed to save context]"
@@ -330,7 +343,14 @@ class CodingAgent:
         yield {"type": "status", "stage": "thinking", "text": "正在分析專案...", "key": "code_status_analyzing"}
 
         try:
-            system = self._system_prompt()
+            from backend.app.services import local_review
+            await asyncio.to_thread(local_review.ensure_baseline, self.root)
+            await asyncio.to_thread(local_review.set_turn_label, self.root, user_prompt)
+        except Exception:
+            pass
+
+        try:
+            system = await asyncio.to_thread(self._system_prompt)
             for step in range(1, MAX_STEPS + 1):
                 if stop.is_set():
                     ended_by = "stopped"
@@ -381,7 +401,46 @@ class CodingAgent:
                 if not step_calls:
                     break  # final answer
 
-                for call in step_calls:
+                # In 1.5x Acceleration Mode, run consecutive non-mutating tool calls concurrently
+                idx = 0
+                while idx < len(step_calls):
+                    call = step_calls[idx]
+                    c_name = self.tools.canonical_name(call["name"], call["args"])
+                    c_spec = self.tools.specs.get(c_name)
+                    if self.speed_boost and c_spec and not c_spec.mutating:
+                        batch = []
+                        while idx < len(step_calls):
+                            nxt = step_calls[idx]
+                            n_name = self.tools.canonical_name(nxt["name"], nxt["args"])
+                            n_spec = self.tools.specs.get(n_name)
+                            if n_spec and not n_spec.mutating:
+                                batch.append((nxt, n_name))
+                                idx += 1
+                            else:
+                                break
+                        if len(batch) >= 2:
+                            t_batch_start = time.time()
+                            for nxt, n_name in batch:
+                                yield {"type": "tool_start", "id": nxt["id"], "name": n_name, "args": nxt["args"]}
+                            results = await asyncio.gather(*(
+                                asyncio.to_thread(self.tools.execute, n_name, nxt["args"])
+                                for nxt, n_name in batch
+                            ))
+                            batch_dur = round(time.time() - t_batch_start, 2)
+                            for (nxt, n_name), result in zip(batch, results):
+                                record = self._record_tool_result(
+                                    nxt, n_name, result, recent_calls, loop_state, duration=batch_dur
+                                )
+                                tool_records.append(record)
+                                yield {"type": "tool_result", **record}
+                            if stop.is_set() or loop_state["fail_streak"] >= FAIL_STREAK_STOP:
+                                break
+                            continue
+                        # Single read-only call: fall through to _run_tool
+                        call, _ = batch[0]
+                    else:
+                        idx += 1
+
                     holder: Dict[str, Any] = {}
                     async for ev in self._run_tool(call, recent_calls, holder, loop_state):
                         yield ev
@@ -423,6 +482,32 @@ class CodingAgent:
         yield {"type": "done", "message_id": saved["id"], "session_id": self.session_id,
                "executed_tools": len(tool_records), "content": visible_text, "thought": thought_text}
 
+    def _record_tool_result(
+        self,
+        call: Dict[str, Any],
+        name: str,
+        result: ToolResult,
+        recent_calls: List[str],
+        loop_state: Dict[str, int],
+        duration: float,
+    ) -> Dict[str, Any]:
+        args, call_id = call["args"], call["id"]
+        key = name + json.dumps(args, sort_keys=True, ensure_ascii=False)
+        recent_calls.append(key)
+        output_cap = 6500 if self.speed_boost else 12000
+        output_for_model = truncate_middle(result.output, output_cap)
+        if recent_calls[-3:] == [key] * 3:
+            output_for_model += ("\n\n[Note: you have made this exact call three times in a row. "
+                                 "It is not working; try a different approach or explain the blocker to the user.]")
+        loop_state["fail_streak"] = 0 if result.ok else loop_state["fail_streak"] + 1
+        if loop_state["fail_streak"] >= FAIL_STREAK_WARN:
+            output_for_model += (f"\n\n[STOP: your last {loop_state['fail_streak']} tool calls all failed. Do not retry the "
+                                 "same thing. Re-read the relevant file to see its current content, then make one "
+                                 "different, careful attempt — or, if the task is already done, give your final answer.]")
+        self.transcript.append({"role": "tool", "tool_call_id": call_id, "name": name, "content": output_for_model})
+        return {"id": call_id, "name": name, "args": args, "output": truncate_middle(result.output, 6000),
+                "success": result.ok, "duration": duration, "display": result.display}
+
     async def _run_tool(self, call: Dict[str, Any], recent_calls: List[str], out: Dict[str, Any],
                         loop_state: Dict[str, int]) -> AsyncGenerator[Dict[str, Any], None]:
         """Execute one tool call, yielding UI events as they happen (incl. the approval request before
@@ -457,20 +542,8 @@ class CodingAgent:
         else:
             result = await asyncio.to_thread(self.tools.execute, name, args)
 
-        key = name + json.dumps(args, sort_keys=True, ensure_ascii=False)
-        recent_calls.append(key)
-        output_for_model = truncate_middle(result.output)
-        if recent_calls[-3:] == [key] * 3:
-            output_for_model += ("\n\n[Note: you have made this exact call three times in a row. "
-                                 "It is not working; try a different approach or explain the blocker to the user.]")
-        loop_state["fail_streak"] = 0 if result.ok else loop_state["fail_streak"] + 1
-        if loop_state["fail_streak"] >= FAIL_STREAK_WARN:
-            output_for_model += (f"\n\n[STOP: your last {loop_state['fail_streak']} tool calls all failed. Do not retry the "
-                                 "same thing. Re-read the relevant file to see its current content, then make one "
-                                 "different, careful attempt — or, if the task is already done, give your final answer.]")
-        self.transcript.append({"role": "tool", "tool_call_id": call_id, "name": name, "content": output_for_model})
-
-        record = {"id": call_id, "name": name, "args": args, "output": truncate_middle(result.output, 6000),
-                  "success": result.ok, "duration": round(time.time() - start, 2), "display": result.display}
+        record = self._record_tool_result(
+            call, name, result, recent_calls, loop_state, duration=round(time.time() - start, 2)
+        )
         out["record"] = record
         yield {"type": "tool_result", **record}

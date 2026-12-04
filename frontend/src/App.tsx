@@ -9,6 +9,7 @@ import { WorkspaceDrawer } from './components/WorkspaceDrawer';
 import { SwarmModal } from './components/SwarmModal';
 import { InteractiveTerminal } from './components/InteractiveTerminal';
 import { WorkspaceOverview } from './components/WorkspaceOverview';
+import { ReviewModal } from './components/ReviewModal';
 import { ProjectModal } from './components/ProjectModal';
 import { PinLockModal } from './components/PinLockModal';
 import { MediaStudioModal } from './components/MediaStudioModal';
@@ -115,6 +116,7 @@ export const App: React.FC = () => {
   const [terminalTab, setTerminalTab] = useState<'shell' | 'ollama'>('shell');
   const [pendingTerminalCommand, setPendingTerminalCommand] = useState<{ id: number; command: string; shell?: string } | null>(null);
   const [isOverviewOpen, setIsOverviewOpen] = useState<boolean>(false);
+  const [reviewModalTab, setReviewModalTab] = useState<'local' | 'git' | null>(null);
   const [isNewProjectModalOpen, setIsNewProjectModalOpen] = useState<boolean>(false);
   const [enableThinking, setEnableThinking] = useState<boolean>(() => {
     try {
@@ -123,12 +125,33 @@ export const App: React.FC = () => {
       return false;
     }
   });
+  const [speedBoost, setSpeedBoost] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('aether_speed_boost') === 'true';
+    } catch {
+      return false;
+    }
+  });
+  const speedBoostRef = useRef<boolean>(speedBoost);
+  useEffect(() => {
+    speedBoostRef.current = speedBoost;
+  }, [speedBoost]);
 
   const handleToggleThinking = () => {
     setEnableThinking(prev => {
       const next = !prev;
       try {
         localStorage.setItem('aether_enable_thinking', String(next));
+      } catch {}
+      return next;
+    });
+  };
+
+  const handleToggleSpeedBoost = () => {
+    setSpeedBoost(prev => {
+      const next = !prev;
+      try {
+        localStorage.setItem('aether_speed_boost', String(next));
       } catch {}
       return next;
     });
@@ -222,7 +245,8 @@ export const App: React.FC = () => {
   const FLUSH_INTERVAL_MS = 24;
   const scheduleFlush = () => {
     if (tokenRafRef.current) return;
-    const wait = Math.max(0, FLUSH_INTERVAL_MS - (performance.now() - lastFlushRef.current));
+    const interval = speedBoostRef.current ? 12 : FLUSH_INTERVAL_MS;
+    const wait = Math.max(0, interval - (performance.now() - lastFlushRef.current));
     tokenRafRef.current = window.setTimeout(() => {
       tokenRafRef.current = null;
       flushTokenBuffer();
@@ -321,13 +345,16 @@ export const App: React.FC = () => {
     }
   }, [activeSessionId]);
 
-  const fetchOllamaStatus = async () => {
-    setOllamaSetup(prev => (prev && prev.status !== 'checking' ? prev : { status: 'checking' }));
+  const fetchOllamaStatus = async (silent: boolean = false) => {
+    if (!silent) {
+      setOllamaSetup(prev => (prev && prev.status !== 'checking' ? prev : { status: 'checking' }));
+    }
     try {
       const res = await fetch('/api/ollama/status');
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data: OllamaSetupState = await res.json();
       if ((data.status === 'running' || data.status === 'started') && (data.models || []).length > 0) {
+        setAvailableModels(data.models!);
         setOllamaSetup(null);
       } else {
         setOllamaSetup(data);
@@ -336,6 +363,14 @@ export const App: React.FC = () => {
       setOllamaSetup({ status: 'failed', error: e.message });
     }
   };
+
+  useEffect(() => {
+    if (ollamaSetup?.status !== 'checking' && ollamaSetup?.status !== 'starting') return;
+    const timer = window.setInterval(() => {
+      fetchOllamaStatus(true);
+    }, 2500);
+    return () => window.clearInterval(timer);
+  }, [ollamaSetup?.status]);
 
   const handlePullOllamaModel = async (model: string) => {
     setOllamaPull({ model, percent: null, status: '' });
@@ -872,14 +907,15 @@ export const App: React.FC = () => {
           session_id: activeSessionId,
           message: text,
           persona_id: selectedPersonaId,
-          model_config_override: { ...effectiveModelConfig, think: enableThinking },
+          model_config_override: { ...effectiveModelConfig, think: enableThinking, speed_boost: speedBoost },
           user_message_id: userMsgId,
           assistant_message_id: assistantMsgId,
           images: images,
           mode: mode,
           project: mode === 'code' ? activeProject : null,
           code_execution_mode: codeExecutionMode,
-          language: currentLang
+          language: currentLang,
+          speed_boost: speedBoost
         }),
         signal: controller.signal
       });
@@ -1290,13 +1326,16 @@ export const App: React.FC = () => {
               onOpenSettings={handleOpenSettings}
               enableThinking={enableThinking}
               onToggleThinking={handleToggleThinking}
+              speedBoost={speedBoost}
+              onToggleSpeedBoost={handleToggleSpeedBoost}
               topNotice={modelConfig.provider === 'ollama' && ollamaSetup ? (
                 <OllamaSetupCard
                   setup={ollamaSetup}
                   pull={ollamaPull}
-                  onRecheck={fetchOllamaStatus}
+                  onRecheck={() => fetchOllamaStatus(false)}
                   onPull={handlePullOllamaModel}
                   onOpenLogs={() => openTerminalTab('ollama')}
+                  onDismiss={() => setOllamaSetup(null)}
                 />
               ) : null}
             />
@@ -1311,9 +1350,17 @@ export const App: React.FC = () => {
             onOpenFiles={() => setIsWorkspaceDrawerOpen(true)}
             onOpenTerminal={openTerminalTab}
             onOpenToolsSettings={() => handleOpenSettings('tools')}
+            onOpenReview={(tab) => setReviewModalTab(tab)}
           />
         </div>
       </div>
+
+      <ReviewModal
+        isOpen={reviewModalTab !== null}
+        initialTab={reviewModalTab || 'local'}
+        onClose={() => setReviewModalTab(null)}
+        activeProject={mode === 'code' ? activeProject : null}
+      />
 
       {/* Settings & Model Hub Modal */}
       <SettingsModal

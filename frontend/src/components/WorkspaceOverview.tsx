@@ -1,23 +1,18 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import {
   FileDiff,
+  GitBranch,
   FileText,
   Terminal,
   Wrench,
   X,
   RefreshCw,
   ChevronRight,
+  ChevronDown,
   Cpu
 } from 'lucide-react';
 import { useI18n } from '../i18n/I18nContext';
-import { DiffView } from './DiffView';
-
-interface GitChangedFile {
-  path: string;
-  status: string;
-  added: number;
-  removed: number;
-}
+import { LocalReviewFile } from './ReviewModal';
 
 interface WorkspaceOverviewProps {
   isOpen: boolean;
@@ -28,6 +23,7 @@ interface WorkspaceOverviewProps {
   onOpenFiles: () => void;
   onOpenTerminal: (tab?: 'shell' | 'ollama') => void;
   onOpenToolsSettings: () => void;
+  onOpenReview?: (tab: 'local' | 'git') => void;
 }
 
 export const WorkspaceOverview: React.FC<WorkspaceOverviewProps> = ({
@@ -38,34 +34,49 @@ export const WorkspaceOverview: React.FC<WorkspaceOverviewProps> = ({
   totalToolCount,
   onOpenFiles,
   onOpenTerminal,
-  onOpenToolsSettings
+  onOpenToolsSettings,
+  onOpenReview
 }) => {
   const { t } = useI18n();
+  const [localStats, setLocalStats] = useState<{
+    additions: number;
+    deletions: number;
+    total_files: number;
+    files: LocalReviewFile[];
+  }>({ additions: 0, deletions: 0, total_files: 0, files: [] });
   const [gitStats, setGitStats] = useState<{
     is_git: boolean;
     branch: string | null;
     additions: number;
     deletions: number;
-    files: GitChangedFile[];
-  }>({ is_git: false, branch: null, additions: 0, deletions: 0, files: [] });
+    total_changes: number;
+  }>({ is_git: false, branch: null, additions: 0, deletions: 0, total_changes: 0 });
   const [ollamaStatus, setOllamaStatus] = useState<{ running: boolean; warming_up: boolean; active_model: string }>({
     running: false,
     warming_up: false,
     active_model: ''
   });
-  const [isReviewExpanded, setIsReviewExpanded] = useState(false);
-  const [visibleReviewCount, setVisibleReviewCount] = useState(60);
-  const [selectedFileDiff, setSelectedFileDiff] = useState<{ path: string; diff: string } | null>(null);
+  const [isLocalExpanded, setIsLocalExpanded] = useState(true);
   const [isLoading, setIsLoading] = useState(false);
 
   const fetchOverviewData = useCallback(async () => {
     setIsLoading(true);
     try {
       const projParam = activeProject ? `?project=${encodeURIComponent(activeProject)}` : '';
-      const [gitRes, ollamaRes] = await Promise.all([
+      const [localRes, gitRes, ollamaRes] = await Promise.all([
+        fetch(`/api/review/changes${projParam}`),
         fetch(`/api/git/status${projParam}`),
         fetch('/api/ollama/logs?limit=1')
       ]);
+      if (localRes.ok) {
+        const l = await localRes.json();
+        setLocalStats({
+          additions: l.additions || 0,
+          deletions: l.deletions || 0,
+          total_files: l.total_files || 0,
+          files: Array.isArray(l.files) ? l.files : []
+        });
+      }
       if (gitRes.ok) {
         const g = await gitRes.json();
         setGitStats({
@@ -73,7 +84,7 @@ export const WorkspaceOverview: React.FC<WorkspaceOverviewProps> = ({
           branch: g.branch || null,
           additions: g.additions || 0,
           deletions: g.deletions || 0,
-          files: Array.isArray(g.files) ? g.files : []
+          total_changes: g.total_changes || 0
         });
       }
       if (ollamaRes.ok) {
@@ -94,36 +105,15 @@ export const WorkspaceOverview: React.FC<WorkspaceOverviewProps> = ({
   }, [activeProject]);
 
   useEffect(() => {
-    setVisibleReviewCount(60);
-  }, [activeProject, isReviewExpanded]);
-
-  useEffect(() => {
     if (!isOpen) return;
     fetchOverviewData();
     const timer = window.setInterval(() => {
       if (!document.hidden) {
         fetchOverviewData();
       }
-    }, 8000);
+    }, 6000);
     return () => window.clearInterval(timer);
   }, [isOpen, fetchOverviewData]);
-
-  const handleViewFileDiff = async (filePath: string) => {
-    if (selectedFileDiff?.path === filePath) {
-      setSelectedFileDiff(null);
-      return;
-    }
-    try {
-      const params = new URLSearchParams();
-      if (activeProject) params.set('project', activeProject);
-      params.set('path', filePath);
-      const res = await fetch(`/api/git/diff?${params.toString()}`);
-      if (res.ok) {
-        const data = await res.json();
-        setSelectedFileDiff({ path: filePath, diff: data.diff || '' });
-      }
-    } catch {}
-  };
 
   if (!isOpen) return null;
 
@@ -154,77 +144,92 @@ export const WorkspaceOverview: React.FC<WorkspaceOverviewProps> = ({
         </div>
       </div>
 
-      {/* Menu Rows modeled on screenshot 6 */}
+      {/* Menu Rows */}
       <div className="flex-1 overflow-y-auto p-2.5 space-y-1">
-        {/* Review Row with +N -M */}
+        {/* 1. Local Review Row (tracks local & Agent edits independent of Git) */}
+        <div className="rounded-lg">
+          <div className="w-full px-3 py-2 rounded-lg hover:bg-white/[0.05] text-[13px] text-zinc-200 flex items-center justify-between transition-colors">
+            <button
+              type="button"
+              onClick={() => onOpenReview ? onOpenReview('local') : setIsLocalExpanded((p) => !p)}
+              className="flex items-center gap-2.5 flex-1 text-left min-w-0"
+              title={t('open_local_review', '開啟本地檔案變更審查視窗')}
+            >
+              <FileDiff className="w-4 h-4 text-zinc-400 shrink-0" />
+              <span className="truncate">Review</span>
+              {localStats.total_files > 0 && (
+                <span className="px-1.5 py-0.2 rounded-full bg-white/[0.07] text-[10px] font-mono text-zinc-300">
+                  {localStats.total_files}
+                </span>
+              )}
+            </button>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <span className="text-xs font-mono flex items-center gap-1.5">
+                <span className="text-emerald-400">+{localStats.additions}</span>
+                <span className="text-rose-400">-{localStats.deletions}</span>
+              </span>
+              <button
+                type="button"
+                onClick={() => setIsLocalExpanded((prev) => !prev)}
+                className="p-0.5 rounded text-zinc-500 hover:text-zinc-200"
+              >
+                {isLocalExpanded ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
+              </button>
+            </div>
+          </div>
+
+          {isLocalExpanded && localStats.files.length > 0 && (
+            <div className="mx-2 mt-0.5 mb-1.5 p-1.5 rounded-lg bg-[#0B0B0D] border border-white/[0.07] space-y-0.5">
+              {localStats.files.slice(0, 12).map((f) => (
+                <button
+                  key={f.path}
+                  type="button"
+                  onClick={() => onOpenReview?.('local')}
+                  className="w-full px-2 py-1 rounded hover:bg-white/[0.05] text-left text-[11px] font-mono flex items-center justify-between gap-2 text-zinc-300"
+                >
+                  <span className="truncate">{f.name}</span>
+                  <span className="shrink-0 flex items-center gap-1 text-[10px]">
+                    {f.added > 0 && <span className="text-emerald-400">+{f.added}</span>}
+                    {f.removed > 0 && <span className="text-rose-400">-{f.removed}</span>}
+                  </span>
+                </button>
+              ))}
+              {localStats.files.length > 12 && (
+                <button
+                  type="button"
+                  onClick={() => onOpenReview?.('local')}
+                  className="w-full py-1 text-[10px] text-zinc-400 hover:text-zinc-200 text-center"
+                >
+                  檢視全部 {localStats.files.length} 個本地變更...
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* 2. Git / GitHub Row (explicitly separated from Local Review) */}
         <button
           type="button"
-          onClick={() => setIsReviewExpanded((prev) => !prev)}
+          onClick={() => onOpenReview?.('git')}
           className="w-full px-3 py-2 rounded-lg hover:bg-white/[0.05] text-[13px] text-zinc-200 flex items-center justify-between transition-colors"
+          title={t('open_git_review', '檢視 Git 倉庫差異與提交推送至 GitHub')}
         >
-          <span className="flex items-center gap-2.5">
-            <FileDiff className="w-4 h-4 text-zinc-400" />
-            <span>Review</span>
+          <span className="flex items-center gap-2.5 min-w-0">
+            <GitBranch className="w-4 h-4 text-zinc-400 shrink-0" />
+            <span className="truncate">Git / GitHub</span>
           </span>
           {gitStats.is_git ? (
-            <span className="text-xs font-mono flex items-center gap-1.5">
+            <span className="text-xs font-mono flex items-center gap-1.5 shrink-0">
+              <span className="text-zinc-500 text-[10px]">{gitStats.branch}</span>
               <span className="text-emerald-400">+{gitStats.additions}</span>
               <span className="text-rose-400">-{gitStats.deletions}</span>
             </span>
           ) : (
-            <span className="text-[11px] text-zinc-500 font-mono">—</span>
+            <span className="text-[11px] text-zinc-500 font-mono">N/A</span>
           )}
         </button>
 
-        {/* Expanded Review Changed Files List */}
-        {isReviewExpanded && (
-          <div className="mx-2 my-1 p-2 rounded-lg bg-[#0B0B0D] border border-white/[0.07] space-y-1.5">
-            {!gitStats.is_git ? (
-              <div className="text-[11px] text-zinc-500 px-1 py-1">
-                {t('not_git_repo', '目前專案尚未初始化 Git 倉庫')}
-              </div>
-            ) : gitStats.files.length === 0 ? (
-              <div className="text-[11px] text-zinc-500 px-1 py-1">
-                {t('git_clean_working_tree', '無未提交變更')} ({gitStats.branch})
-              </div>
-            ) : (
-              <>
-                {gitStats.files.slice(0, visibleReviewCount).map((f) => (
-                  <div key={f.path} className="space-y-1">
-                    <button
-                      type="button"
-                      onClick={() => handleViewFileDiff(f.path)}
-                      className="w-full px-2 py-1 rounded hover:bg-white/[0.05] text-left text-[11px] font-mono flex items-center justify-between gap-2 text-zinc-300"
-                    >
-                      <span className="truncate">{f.path}</span>
-                      <span className="shrink-0 flex items-center gap-1 text-[10px]">
-                        {f.added > 0 && <span className="text-emerald-400">+{f.added}</span>}
-                        {f.removed > 0 && <span className="text-rose-400">-{f.removed}</span>}
-                        {f.added === 0 && f.removed === 0 && <span className="text-zinc-500">{f.status}</span>}
-                      </span>
-                    </button>
-                    {selectedFileDiff?.path === f.path && (
-                      <div className="max-h-56 overflow-y-auto rounded border border-white/[0.06]">
-                        <DiffView diff={selectedFileDiff.diff || t('no_diff_preview', '(無文字差異預覽)')} />
-                      </div>
-                    )}
-                  </div>
-                ))}
-                {gitStats.files.length > visibleReviewCount && (
-                  <button
-                    type="button"
-                    onClick={() => setVisibleReviewCount((prev) => prev + 60)}
-                    className="w-full py-1.5 mt-1 rounded bg-white/[0.05] hover:bg-white/[0.09] text-[11px] text-zinc-300 transition-colors"
-                  >
-                    顯示更多 (剩餘 {gitStats.files.length - visibleReviewCount} 個檔案)
-                  </button>
-                )}
-              </>
-            )}
-          </div>
-        )}
-
-        {/* Files Row */}
+        {/* 3. Files Row */}
         <button
           type="button"
           onClick={onOpenFiles}
@@ -237,7 +242,7 @@ export const WorkspaceOverview: React.FC<WorkspaceOverviewProps> = ({
           <ChevronRight className="w-3.5 h-3.5 text-zinc-600" />
         </button>
 
-        {/* Terminal Row */}
+        {/* 4. Terminal Row */}
         <button
           type="button"
           onClick={() => onOpenTerminal('shell')}
@@ -250,7 +255,7 @@ export const WorkspaceOverview: React.FC<WorkspaceOverviewProps> = ({
           <ChevronRight className="w-3.5 h-3.5 text-zinc-600" />
         </button>
 
-        {/* Tools / Plugins Row */}
+        {/* 5. Tools Row */}
         <button
           type="button"
           onClick={onOpenToolsSettings}

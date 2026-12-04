@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useRef } from 'react';
-import { Cpu, Download, ExternalLink, Loader2, RefreshCw, AlertTriangle, Sparkles, Terminal } from 'lucide-react';
+import { Cpu, Download, ExternalLink, Loader2, RefreshCw, AlertTriangle, Sparkles, Terminal, X } from 'lucide-react';
 import { useI18n } from '../i18n/I18nContext';
 
 export interface OllamaModelChoice {
@@ -31,13 +31,22 @@ interface OllamaSetupCardProps {
   onRecheck: () => void;
   onPull: (model: string) => void;
   onOpenLogs?: () => void;
+  onDismiss?: () => void;
 }
 
-export const OllamaSetupCard: React.FC<OllamaSetupCardProps> = ({ setup, pull, onRecheck, onPull, onOpenLogs }) => {
+export const OllamaSetupCard: React.FC<OllamaSetupCardProps> = ({
+  setup,
+  pull,
+  onRecheck,
+  onPull,
+  onOpenLogs,
+  onDismiss
+}) => {
   const { t } = useI18n();
   const pulling = Boolean(pull && !pull.error);
   const [liveLines, setLiveLines] = useState<string[]>([]);
   const logBoxRef = useRef<HTMLDivElement>(null);
+  const lastRecheckAtRef = useRef<number>(0);
 
   const isBooting = setup.status === 'checking' || setup.status === 'starting';
 
@@ -45,6 +54,14 @@ export const OllamaSetupCard: React.FC<OllamaSetupCardProps> = ({ setup, pull, o
     if (!isBooting) return;
     const ctrl = new AbortController();
     let active = true;
+    let delayedTimer: number | null = null;
+
+    const triggerRecheck = () => {
+      const now = Date.now();
+      if (now - lastRecheckAtRef.current < 1800) return;
+      lastRecheckAtRef.current = now;
+      onRecheck();
+    };
 
     (async () => {
       try {
@@ -53,6 +70,7 @@ export const OllamaSetupCard: React.FC<OllamaSetupCardProps> = ({ setup, pull, o
         const reader = res.body.getReader();
         const dec = new TextDecoder('utf-8');
         let buf = '';
+        let currentEvent = 'message';
         while (active) {
           const { done, value } = await reader.read();
           if (done) break;
@@ -61,11 +79,30 @@ export const OllamaSetupCard: React.FC<OllamaSetupCardProps> = ({ setup, pull, o
           buf = lines.pop() || '';
           for (const raw of lines) {
             const trimmed = raw.trim();
+            if (!trimmed) {
+              currentEvent = 'message';
+              continue;
+            }
+            if (trimmed.startsWith('event:')) {
+              currentEvent = trimmed.slice(6).trim();
+              continue;
+            }
             if (!trimmed.startsWith('data:')) continue;
             try {
               const parsed = JSON.parse(trimmed.slice(5).trim());
-              if (parsed.text) {
+              if (currentEvent === 'status') {
+                if (parsed.running && !parsed.warming_up) {
+                  triggerRecheck();
+                }
+              } else if (parsed.text) {
                 setLiveLines((prev) => [...prev.slice(-30), parsed.text]);
+                if (
+                  String(parsed.text).includes('預熱完成') ||
+                  String(parsed.text).includes('已就緒於')
+                ) {
+                  if (delayedTimer) window.clearTimeout(delayedTimer);
+                  delayedTimer = window.setTimeout(triggerRecheck, 400);
+                }
               }
             } catch {}
           }
@@ -77,6 +114,7 @@ export const OllamaSetupCard: React.FC<OllamaSetupCardProps> = ({ setup, pull, o
 
     return () => {
       active = false;
+      if (delayedTimer) window.clearTimeout(delayedTimer);
       ctrl.abort();
     };
   }, [isBooting]);
@@ -91,20 +129,32 @@ export const OllamaSetupCard: React.FC<OllamaSetupCardProps> = ({ setup, pull, o
     return (
       <div className="bg-[#141416] border border-white/[0.09] rounded-xl p-3 space-y-2 animate-in fade-in">
         <div className="flex items-center justify-between gap-2 text-xs text-zinc-200">
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 min-w-0">
             <Loader2 className="w-3.5 h-3.5 animate-spin text-zinc-300 shrink-0" />
-            <span className="font-medium">{t('ollama_checking', '正在啟動本機 Ollama 引擎並預熱模型…')}</span>
+            <span className="font-medium truncate">{t('ollama_checking', '正在啟動本機 Ollama 引擎並預熱模型…')}</span>
           </div>
-          {onOpenLogs && (
-            <button
-              type="button"
-              onClick={onOpenLogs}
-              className="px-2 py-0.5 rounded-md bg-white/[0.06] hover:bg-white/[0.12] text-[11px] font-mono text-zinc-300 flex items-center gap-1 transition-colors"
-            >
-              <Terminal className="w-3 h-3" />
-              <span>{t('ollama_view_logs', '查看終端')}</span>
-            </button>
-          )}
+          <div className="flex items-center gap-1 shrink-0">
+            {onOpenLogs && (
+              <button
+                type="button"
+                onClick={onOpenLogs}
+                className="px-2 py-0.5 rounded-md bg-white/[0.06] hover:bg-white/[0.12] text-[11px] font-mono text-zinc-300 flex items-center gap-1 transition-colors"
+              >
+                <Terminal className="w-3 h-3" />
+                <span>{t('ollama_view_logs', '查看終端')}</span>
+              </button>
+            )}
+            {onDismiss && (
+              <button
+                type="button"
+                onClick={onDismiss}
+                className="p-1 rounded-md text-zinc-500 hover:text-zinc-200 hover:bg-white/[0.08] transition-colors"
+                title={t('close', '關閉')}
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
         </div>
         {liveLines.length > 0 && (
           <div

@@ -32,27 +32,29 @@ export const DiffView: React.FC<DiffViewProps> = ({ diff, maxHeightClass = 'max-
   }
 
   return (
-    <div className={`rounded-lg border border-white/10 bg-black/40 overflow-auto ${maxHeightClass}`}>
-      <table className="w-full border-collapse font-mono text-[11px] leading-[1.45]">
+    <div className={`rounded-lg border border-white/[0.08] bg-[#070709] overflow-auto ${maxHeightClass}`}>
+      <table className="w-full border-collapse font-mono text-[11.5px] leading-[1.5]">
         <tbody>
           {rows.map((r, i) =>
             r.kind === 'hunk' ? (
-              <tr key={i} className="bg-cyan-500/10 text-cyan-300/80">
-                <td colSpan={3} className="px-2 py-0.5 select-none">{r.text}</td>
+              <tr key={i} className="bg-white/[0.04] text-zinc-400 border-y border-white/[0.05]">
+                <td colSpan={3} className="px-2.5 py-0.5 text-[10.5px] select-none">{r.text}</td>
               </tr>
             ) : (
               <tr
                 key={i}
                 className={
-                  r.kind === 'add' ? 'bg-emerald-500/15 text-emerald-200'
-                  : r.kind === 'del' ? 'bg-rose-500/15 text-rose-200'
-                  : 'text-slate-300'
+                  r.kind === 'add' ? 'bg-emerald-500/18 text-emerald-100'
+                  : r.kind === 'del' ? 'bg-rose-500/18 text-rose-100'
+                  : 'text-zinc-300'
                 }
               >
-                <td className="w-9 px-1.5 text-right text-slate-500 select-none align-top">{r.oldNo ?? ''}</td>
-                <td className="w-9 px-1.5 text-right text-slate-500 select-none align-top">{r.newNo ?? ''}</td>
-                <td className="px-2 whitespace-pre-wrap break-all">
-                  <span className="select-none opacity-60 mr-1">{r.kind === 'add' ? '+' : r.kind === 'del' ? '-' : ' '}</span>
+                <td className="w-10 px-1.5 text-right text-zinc-600 select-none align-top border-r border-white/[0.04]">{r.oldNo ?? ''}</td>
+                <td className="w-10 px-1.5 text-right text-zinc-600 select-none align-top border-r border-white/[0.05]">{r.newNo ?? ''}</td>
+                <td className="px-2.5 whitespace-pre-wrap break-all">
+                  <span className={`select-none mr-1.5 ${
+                    r.kind === 'add' ? 'text-emerald-400' : r.kind === 'del' ? 'text-rose-400' : 'opacity-40'
+                  }`}>{r.kind === 'add' ? '+' : r.kind === 'del' ? '-' : ' '}</span>
                   {r.text}
                 </td>
               </tr>

@@ -120,10 +120,12 @@ class AgentOrchestrator:
         mode: str = "chat",
         project: Optional[str] = None,
         code_execution_mode: str = "auto",
-        language: str = "zh-TW"
+        language: str = "zh-TW",
+        speed_boost: bool = False
     ):
-        # Default local Ollama chat to fast direct output unless Thinking is explicitly enabled
-        if config.provider == "ollama" and config.think is None and mode != "code":
+        self.speed_boost = bool(speed_boost or getattr(config, "speed_boost", False))
+        # Default local Ollama chat (or speed_boost turns) to direct output unless Thinking is explicitly enabled
+        if config.provider == "ollama" and config.think is None and (mode != "code" or self.speed_boost):
             config = config.model_copy(update={"think": False})
         self.config = config
         self.client = UnifiedLLMClient(config)
@@ -194,12 +196,13 @@ class AgentOrchestrator:
             tone_rule = f"Mode: Balanced (temp={temp}). Be clear, thorough, and concise."
 
         if not include_tools:
+            speed_note = "\nBe direct and concise; skip unnecessary preamble." if self.speed_boost else ""
             return (
                 f"{base_prompt}\n\n"
                 f"{developer_identity}\n"
                 f"{tone_rule}\n"
                 f"{lang_rule}\n"
-                "Format responses cleanly in Markdown. Optional interactive spoilers: `||text||` or `<details>`."
+                f"Format responses cleanly in Markdown. Optional interactive spoilers: `||text||` or `<details>`.{speed_note}"
             )
 
         active_defs, active_names, disabled_names = self._get_tools_partition()
@@ -252,13 +255,18 @@ class AgentOrchestrator:
             "5. Always deliver the final answer in Content (never leave Content blank). Optional spoilers: `||text||` or `<details>`.",
         ]
 
+        speed_guideline = (
+            ["6. 1.5x Acceleration Mode: Be direct and concise; skip unnecessary preamble and batch independent tool calls together in one turn when possible."]
+            if self.speed_boost else []
+        )
+
         return (
             f"{base_prompt}\n\n"
             f"{developer_identity}\n"
             f"{tone_rule}\n\n"
             f"{disabled_directive}"
             f"{available_section}"
-            + "\n".join(guidelines)
+            + "\n".join(guidelines + speed_guideline)
             + f"{workspace_context}"
         )
 
@@ -300,10 +308,15 @@ class AgentOrchestrator:
             messages.append({"role": "user", "content": user_prompt})
             return messages
 
-        # Budget: in Code Mode, context window is enlarged significantly (up to 120,000 characters ~30,000 tokens)
-        max_history_chars = 120000 if self.mode == "code" else 24000
-        msg_max_limit = 25000 if self.mode == "code" else 3500
-        max_turns = 32 if self.mode == "code" else 16
+        # Budget: tighter caps in 1.5x Acceleration Mode to cut prompt prefill latency
+        if self.speed_boost:
+            max_history_chars = 64000 if self.mode == "code" else 14000
+            msg_max_limit = 14000 if self.mode == "code" else 2200
+            max_turns = 20 if self.mode == "code" else 10
+        else:
+            max_history_chars = 120000 if self.mode == "code" else 24000
+            msg_max_limit = 25000 if self.mode == "code" else 3500
+            max_turns = 32 if self.mode == "code" else 16
         current_chars = 0
         selected_history: List[Dict[str, Any]] = []
 
@@ -637,58 +650,54 @@ class AgentOrchestrator:
                     ]
                 })
 
+                tool_max_chars = 2400 if self.speed_boost else 4000
+                tool_keep_chars = 1800 if self.speed_boost else 3000
+
                 for tc in current_tool_calls:
+                    yield {
+                        "type": "tool_start",
+                        "id": tc["id"],
+                        "name": tc["name"],
+                        "args": tc["args"]
+                    }
+
+                authorized_indices = [
+                    i for i, tc in enumerate(current_tool_calls) if tc["name"] in active_names
+                ]
+                exec_results: Dict[int, Dict[str, Any]] = {}
+                if self.speed_boost and len(authorized_indices) >= 2:
+                    gathered = await asyncio.gather(*(
+                        registry.execute(current_tool_calls[i]["name"], current_tool_calls[i]["args"])
+                        for i in authorized_indices
+                    ))
+                    for i, res in zip(authorized_indices, gathered):
+                        exec_results[i] = res
+                else:
+                    for i in authorized_indices:
+                        tc = current_tool_calls[i]
+                        exec_results[i] = await registry.execute(tc["name"], tc["args"])
+
+                for i, tc in enumerate(current_tool_calls):
                     tool_name = tc["name"]
                     tool_args = tc["args"]
                     tool_id = tc["id"]
 
-                    yield {
-                        "type": "tool_start",
-                        "id": tool_id,
-                        "name": tool_name,
-                        "args": tool_args
-                    }
-
-                    # Safety Authorization Check: Intercept disabled or unauthorized tools
                     if tool_name not in active_names:
                         duration = 0
                         output_str = f"❌ 【安全防護攔截】：工具 '{tool_name}' 目前已被使用者或角色設定停用。你目前完全無法使用此工具，請明確向使用者說明此工具已停用。"
-                        tool_record = {
-                            "id": tool_id,
-                            "name": tool_name,
-                            "args": tool_args,
-                            "output": output_str,
-                            "success": False,
-                            "duration": duration
-                        }
-                        executed_tool_calls.append(tool_record)
-                        yield {
-                            "type": "tool_result",
-                            "id": tool_id,
-                            "name": tool_name,
-                            "output": output_str,
-                            "success": False,
-                            "duration": duration
-                        }
-                        messages.append({
-                            "role": "tool",
-                            "tool_call_id": tool_id,
-                            "name": tool_name,
-                            "content": output_str
-                        })
-                        continue
-
-                    # Execute tool
-                    result = await registry.execute(tool_name, tool_args)
-                    duration = result.get("duration_seconds", 0)
-                    output_str = str(result.get("output") if result.get("success") else result.get("error"))
+                        success = False
+                    else:
+                        result = exec_results[i]
+                        duration = result.get("duration_seconds", 0)
+                        success = result.get("success", False)
+                        output_str = str(result.get("output") if success else result.get("error"))
 
                     tool_record = {
                         "id": tool_id,
                         "name": tool_name,
                         "args": tool_args,
                         "output": output_str,
-                        "success": result.get("success", False),
+                        "success": success,
                         "duration": duration
                     }
                     executed_tool_calls.append(tool_record)
@@ -698,16 +707,16 @@ class AgentOrchestrator:
                         "id": tool_id,
                         "name": tool_name,
                         "output": output_str,
-                        "success": result.get("success", False),
+                        "success": success,
                         "duration": duration
                     }
 
                     # Append tool result to context with safe length budgeting
                     tool_content_for_llm = output_str
-                    if len(tool_content_for_llm) > 4000:
+                    if len(tool_content_for_llm) > tool_max_chars:
                         tool_content_for_llm = (
-                            tool_content_for_llm[:3000]
-                            + f"\n\n... [工具輸出過長，總計 {len(output_str)} 字，已節錄前 3000 字元以確保對話完整生成] ..."
+                            tool_content_for_llm[:tool_keep_chars]
+                            + f"\n\n... [工具輸出過長，總計 {len(output_str)} 字，已節錄前 {tool_keep_chars} 字元以確保對話完整生成] ..."
                         )
 
                     messages.append({

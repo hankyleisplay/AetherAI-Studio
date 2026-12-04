@@ -68,7 +68,12 @@ async def lifespan(app: FastAPI):
     desktop_watch.cancel()
     if ollama_start and not ollama_start.done():
         ollama_start.cancel()
-    # Stop the Ollama this app started (never one the user started); frees GPU memory when Aether closes
+    # Stop background coding servers & the Ollama this app started; frees ports & GPU memory
+    try:
+        from backend.app.coding.tools import stop_all_background_processes
+        await asyncio.to_thread(stop_all_background_processes)
+    except Exception as e:
+        print(f"[BackgroundProcess] Shutdown warning: {e}")
     try:
         await asyncio.to_thread(ollama_manager.stop_started)
     except Exception as e:
@@ -191,6 +196,7 @@ class ChatRequest(BaseModel):
     project: Optional[str] = None
     code_execution_mode: Optional[str] = "auto"
     language: Optional[str] = "zh-TW"
+    speed_boost: bool = False
 
 class ProjectCreatePayload(BaseModel):
     name: str
@@ -204,6 +210,7 @@ class TerminalExecPayload(BaseModel):
     command: str
     project: Optional[str] = None
     shell: Optional[str] = None
+    cwd: Optional[str] = None
 
 class SessionCreate(BaseModel):
     title: Optional[str] = "新對話"
@@ -389,6 +396,8 @@ async def ollama_logs_stream():
         yield {"event": "status", "data": json.dumps(ollama_manager.get_runtime_status(), ensure_ascii=False)}
         async for ln in ollama_manager.subscribe_logs():
             yield {"event": "line", "data": json.dumps({"text": ln}, ensure_ascii=False)}
+            if ln.startswith("[Aether]"):
+                yield {"event": "status", "data": json.dumps(ollama_manager.get_runtime_status(), ensure_ascii=False)}
 
     return EventSourceResponse(log_gen())
 
@@ -396,7 +405,6 @@ async def ollama_logs_stream():
 @app.get("/api/ollama/status")
 async def ollama_status(base_url: Optional[str] = None):
     """Start Ollama if needed and report what the first-run setup card needs: installed, running, models."""
-    from backend.app.services.hardware import get_hardware_info
     base = _active_ollama_base(base_url)
     state = await ollama_manager.ensure_running(base)
     models: List[str] = []
@@ -405,12 +413,19 @@ async def ollama_status(base_url: Optional[str] = None):
             models = await ollama_manager.installed_models(state["base_url"])
         except Exception as e:
             state = {**state, "status": "failed", "error": f"讀取模型清單失敗：{e}"}
-    hardware = await asyncio.to_thread(get_hardware_info)
+    recommended = None
+    choices: List[Dict[str, Any]] = []
+    if not models:
+        from backend.app.services.hardware import get_hardware_info
+        hardware = await asyncio.to_thread(get_hardware_info)
+        recommended = ollama_manager.recommend_model(hardware)
+        choices = ollama_manager.MODEL_CHOICES
     return {
         **state,
         "models": models,
-        "recommended": ollama_manager.recommend_model(hardware),
-        "choices": ollama_manager.MODEL_CHOICES,
+        "recommended": recommended,
+        "choices": choices,
+        "runtime": ollama_manager.get_runtime_status(),
     }
 
 @app.post("/api/ollama/pull")
@@ -587,6 +602,10 @@ async def chat_stream(request: ChatRequest):
             active_config.context_window = max(cw, 32768)
             active_config.max_tokens = max(mt, 16384)
 
+    effective_speed_boost = bool(request.speed_boost or getattr(active_config, "speed_boost", False))
+    if effective_speed_boost != getattr(active_config, "speed_boost", False):
+        active_config = active_config.model_copy(update={"speed_boost": effective_speed_boost})
+
     if request.mode == "code":
         # Code mode runs the dedicated autonomous coding agent (own tools, transcript and approvals)
         coding_agent = CodingAgent(
@@ -594,7 +613,8 @@ async def chat_stream(request: ChatRequest):
             session_id=session_id,
             project=request.project,
             execution_mode=request.code_execution_mode or "auto",
-            language=request.language or "zh-TW"
+            language=request.language or "zh-TW",
+            speed_boost=effective_speed_boost
         )
 
         def run_agent():
@@ -611,7 +631,8 @@ async def chat_stream(request: ChatRequest):
             mode=request.mode or "chat",
             project=request.project,
             code_execution_mode=request.code_execution_mode or "auto",
-            language=request.language or "zh-TW"
+            language=request.language or "zh-TW",
+            speed_boost=effective_speed_boost
         )
 
         def run_agent():
@@ -1273,9 +1294,25 @@ async def save_workspace_file(payload: WorkspaceFileSavePayload, project: Option
     if not target.is_relative_to(base):
         raise HTTPException(status_code=403, detail="Access denied: Path escapes workspace")
     try:
+        existed = target.exists() and target.is_file()
+        before_text = ""
+        if existed and target.stat().st_size <= MAX_PREVIEW_BYTES:
+            try:
+                before_text = target.read_text(encoding="utf-8", errors="replace")
+            except Exception:
+                pass
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(payload.content, encoding="utf-8")
-        return {"status": "saved", "path": target.relative_to(base).as_posix(), "size": len(payload.content)}
+        rel_saved = target.relative_to(base).as_posix()
+        try:
+            from backend.app.services import local_review
+            local_review.record_agent_edit(
+                base, rel_saved, before_text, payload.content,
+                status="modified" if existed else "created",
+            )
+        except Exception:
+            pass
+        return {"status": "saved", "path": rel_saved, "size": len(payload.content)}
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Error saving file: {str(e)}")
 
@@ -1690,9 +1727,9 @@ async def execute_terminal_command(payload: TerminalExecPayload):
         if d in cmd:
             return {'stdout': '', 'stderr': f'Command rejected: contains dangerous pattern \'{d}\'', 'exit_code': 126, 'duration_ms': 0}
     project_name = payload.project or db.get_setting('active_project')
-    target_cwd = _project_dir(project_name)
+    target_cwd = _resolve_terminal_cwd(project_name, payload.cwd)
     start_time = time.time()
-    env = child_process_env()
+    env = child_process_env(project_dir=target_cwd)
     try:
         res = await _run(
             shell_command_in(cmd, str(target_cwd)),
@@ -1876,9 +1913,27 @@ async def browse_filesystem(path: Optional[str] = None):
 
 active_terminal_processes: Dict[str, Any] = {}
 
+
+def _resolve_terminal_cwd(project_name: Optional[str], requested_cwd: Optional[str]) -> Path:
+    base_dir = _project_dir(project_name)
+    if requested_cwd:
+        try:
+            cand = Path(requested_cwd).expanduser()
+            if not cand.is_absolute():
+                cand = base_dir / cand
+            resolved = cand.resolve()
+            if resolved.exists() and resolved.is_dir():
+                return resolved
+        except Exception:
+            pass
+    return base_dir
+
+
 @app.post('/api/terminal/stream')
 async def stream_terminal_command(payload: TerminalExecPayload):
     import uuid
+    from backend.app.services.terminal_env import resolve_powershell_exe
+
     cmd = (payload.command or '').strip()
     if not cmd:
         raise HTTPException(status_code=400, detail="No command provided")
@@ -1886,34 +1941,63 @@ async def stream_terminal_command(payload: TerminalExecPayload):
     for d in dangerous:
         if d in cmd:
             raise HTTPException(status_code=400, detail=f"Command rejected: contains dangerous pattern '{d}'")
-    
+
     project_name = payload.project or db.get_setting('active_project')
-    target_cwd = _project_dir(project_name)
+    target_cwd = _resolve_terminal_cwd(project_name, payload.cwd)
     shell_kind = (payload.shell or '').strip().lower()
 
-    env = child_process_env()
+    env = child_process_env(
+        project_dir=target_cwd,
+        TERM="xterm-256color",
+        COLORTERM="truecolor",
+        FORCE_COLOR="1",
+        CLICOLOR_FORCE="1",
+        PY_COLORS="1",
+        CARGO_TERM_COLOR="always",
+    )
+
+    use_powershell = os.name == 'nt' and shell_kind in ('', 'powershell', 'pwsh', 'ps1', 'auto')
+    if use_powershell:
+        ps_exe, shell_label = resolve_powershell_exe(env)
+    elif os.name == 'nt' and shell_kind == 'cmd':
+        ps_exe, shell_label = 'cmd.exe', 'cmd'
+    else:
+        ps_exe, shell_label = '', os.path.basename(env.get('SHELL', 'sh'))
 
     proc_id = str(uuid.uuid4())
+    cwd_marker = f"__AETHER_CWD_{uuid.uuid4().hex[:8]}="
 
     async def terminal_generator():
         start_time = time.time()
         proc = None
+        final_cwd = str(target_cwd)
         yield {
             "event": "start",
-            "data": json.dumps({"command": cmd, "cwd": str(target_cwd), "proc_id": proc_id})
+            "data": json.dumps({"command": cmd, "cwd": str(target_cwd), "proc_id": proc_id, "shell": shell_label})
         }
         try:
-            if os.name == 'nt' and shell_kind in ('powershell', 'pwsh', 'ps1'):
+            if use_powershell:
                 cwd_str = str(target_cwd)
                 safe_cwd = cwd_str.replace("'", "''")
-                ps_cmd = (
-                    "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; "
-                    "$OutputEncoding = [System.Text.Encoding]::UTF8; "
-                    + (f"Set-Location -LiteralPath '{safe_cwd}'; " if cwd_str.startswith("\\\\") else "")
-                    + cmd
-                )
+                ps_lines = [
+                    "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8",
+                    "$OutputEncoding = [System.Text.Encoding]::UTF8",
+                    "if ($PSStyle) { $PSStyle.OutputRendering = 'Ansi' }",
+                ]
+                if cwd_str.startswith("\\\\"):
+                    ps_lines.append(f"Set-Location -LiteralPath '{safe_cwd}'")
+                ps_lines.extend([
+                    "$global:LASTEXITCODE = 0",
+                    cmd,
+                    "$__aether_ok = $?",
+                    "$__aether_ec = if ($null -ne $LASTEXITCODE -and $LASTEXITCODE -ne 0) { $LASTEXITCODE } elseif (-not $__aether_ok) { 1 } else { 0 }",
+                    f"[Console]::Out.WriteLine('{cwd_marker}' + (Get-Location).Path)",
+                    "exit $__aether_ec",
+                ])
+                ps_cmd = "\n".join(ps_lines)
                 proc = subprocess.Popen(
-                    ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", ps_cmd],
+                    [ps_exe, "-NoLogo", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", ps_cmd],
+                    stdin=subprocess.DEVNULL,
                     stdout=subprocess.PIPE,
                     stderr=subprocess.STDOUT,
                     cwd=None if cwd_str.startswith("\\\\") else cwd_str,
@@ -1928,6 +2012,7 @@ async def stream_terminal_command(payload: TerminalExecPayload):
                 proc = subprocess.Popen(
                     shell_command_in(cmd, str(target_cwd)),
                     shell=True,
+                    stdin=subprocess.DEVNULL,
                     stdout=subprocess.PIPE,
                     stderr=subprocess.STDOUT,
                     cwd=str(target_cwd),
@@ -1935,10 +2020,11 @@ async def stream_terminal_command(payload: TerminalExecPayload):
                     text=True,
                     encoding='utf-8',
                     errors='replace',
-                    bufsize=1
+                    bufsize=1,
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
                 )
             active_terminal_processes[proc_id] = proc
-            
+
             loop = asyncio.get_event_loop()
             while True:
                 line = await loop.run_in_executor(None, proc.stdout.readline)
@@ -1947,16 +2033,22 @@ async def stream_terminal_command(payload: TerminalExecPayload):
                         break
                     await asyncio.sleep(0.05)
                     continue
+                stripped_line = line.rstrip("\r\n")
+                if stripped_line.startswith(cwd_marker):
+                    tracked = stripped_line[len(cwd_marker):].strip()
+                    if tracked:
+                        final_cwd = tracked
+                    continue
                 yield {
                     "event": "line",
                     "data": json.dumps({"text": line})
                 }
-            
+
             rc = proc.wait()
             duration_ms = round((time.time() - start_time) * 1000, 1)
             yield {
                 "event": "done",
-                "data": json.dumps({"exit_code": rc, "duration_ms": duration_ms, "proc_id": proc_id})
+                "data": json.dumps({"exit_code": rc, "duration_ms": duration_ms, "proc_id": proc_id, "cwd": final_cwd, "shell": shell_label})
             }
         except Exception as e:
             yield {
@@ -1973,6 +2065,7 @@ async def stream_terminal_command(payload: TerminalExecPayload):
                     pass
 
     return EventSourceResponse(terminal_generator())
+
 
 @app.post('/api/terminal/kill')
 async def kill_terminal_command(payload: Optional[Dict[str, str]] = None):
@@ -1995,6 +2088,53 @@ async def kill_terminal_command(payload: Optional[Dict[str, str]] = None):
                 pass
         active_terminal_processes.clear()
     return {"status": "ok", "killed": killed}
+
+
+@app.get('/api/terminal/context')
+async def terminal_prompt_context(project: Optional[str] = None, cwd: Optional[str] = None):
+    from backend.app.services.terminal_env import get_terminal_context
+    project_name = project or db.get_setting('active_project')
+    target_cwd = _resolve_terminal_cwd(project_name, cwd)
+    env = child_process_env(project_dir=target_cwd)
+    return await asyncio.to_thread(get_terminal_context, target_cwd, env)
+
+
+@app.get('/api/terminal/complete')
+async def terminal_autocomplete(line: str = "", project: Optional[str] = None, cwd: Optional[str] = None):
+    from backend.app.services.terminal_env import get_terminal_completions
+    project_name = project or db.get_setting('active_project')
+    target_cwd = _resolve_terminal_cwd(project_name, cwd)
+    env = child_process_env(project_dir=target_cwd)
+    return await asyncio.to_thread(get_terminal_completions, line, target_cwd, env)
+
+# ================= Local Workspace Review (Independent of Git) =================
+
+@app.get('/api/review/changes')
+async def get_local_review_changes(project: Optional[str] = None):
+    from backend.app.services import local_review
+    target_project = project or db.get_setting('active_project')
+    target_dir = _project_dir(target_project)
+    return await asyncio.to_thread(local_review.scan_changes, target_dir, target_project)
+
+
+@app.get('/api/review/diff')
+async def get_local_review_diff(path: str, project: Optional[str] = None):
+    from backend.app.services import local_review
+    target_project = project or db.get_setting('active_project')
+    target_dir = _project_dir(target_project)
+    try:
+        return await asyncio.to_thread(local_review.get_file_diff, target_dir, path)
+    except ValueError as e:
+        raise HTTPException(status_code=403, detail=str(e))
+
+
+@app.post('/api/review/reset')
+async def reset_local_review_baseline(project: Optional[str] = None):
+    from backend.app.services import local_review
+    target_project = project or db.get_setting('active_project')
+    target_dir = _project_dir(target_project)
+    return await asyncio.to_thread(local_review.reset_baseline, target_dir)
+
 
 # ================= Git Visual Control & Auto-Commit =================
 

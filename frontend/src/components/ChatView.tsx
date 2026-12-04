@@ -24,7 +24,8 @@ import {
   Cpu,
   Settings2,
   MessageSquare,
-  BrainCircuit
+  BrainCircuit,
+  Zap
 } from 'lucide-react';
 import { Message, AgentState, Persona, ModelConfig, CodeExecutionMode } from '../types';
 import { MessageItem } from './MessageItem';
@@ -68,6 +69,8 @@ interface ChatViewProps {
   onOpenSettings?: (tab?: 'model' | 'telegram' | 'tools') => void;
   enableThinking?: boolean;
   onToggleThinking?: () => void;
+  speedBoost?: boolean;
+  onToggleSpeedBoost?: () => void;
   /** Shown above the input, e.g. the local Ollama setup card */
   topNotice?: React.ReactNode;
 }
@@ -101,6 +104,8 @@ export const ChatView: React.FC<ChatViewProps> = ({
   onOpenSettings,
   enableThinking = false,
   onToggleThinking,
+  speedBoost = false,
+  onToggleSpeedBoost,
   topNotice
 }) => {
   const { t, currentLang } = useI18n();
@@ -802,8 +807,28 @@ export const ChatView: React.FC<ChatViewProps> = ({
               )}
             </div>
 
-            {/* Right Strip: Thinking Toggle + Temperature Presets */}
+            {/* Right Strip: 1.5x Speed Boost + Thinking Toggle + Temperature Presets */}
             <div className="flex items-center gap-1.5 shrink-0">
+              {onToggleSpeedBoost && (
+                <button
+                  type="button"
+                  onClick={onToggleSpeedBoost}
+                  className={`flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] border transition-colors ${
+                    speedBoost
+                      ? 'bg-amber-500/15 text-amber-300 border-amber-400/35 font-medium'
+                      : 'bg-[#18181B] text-zinc-500 hover:text-zinc-300 border-white/[0.07]'
+                  }`}
+                  title={
+                    speedBoost
+                      ? t('speed_boost_on_tip', '1.5x 加速模式已開啟：並行讀取工具、HTTP 長連線複用、緊湊上下文與批次推論加速')
+                      : t('speed_boost_off_tip', '開啟 1.5x 加速模式（平行執行唯讀工具與精簡推理開銷）')
+                  }
+                >
+                  <Zap className={`w-3 h-3 ${speedBoost ? 'text-amber-400' : ''}`} />
+                  <span>{t('speed_boost_label', '1.5x 加速')}</span>
+                </button>
+              )}
+
               {onToggleThinking && (
                 <button
                   type="button"
