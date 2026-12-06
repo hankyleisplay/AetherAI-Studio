@@ -2,7 +2,8 @@ import React, { useState, useEffect, useRef, useCallback } from 'react';
 import {
   Folder, FileText, Code2, GitBranch, UploadCloud, Edit3, Save, CheckCircle2, Image as ImageIcon, FileSpreadsheet,
   File, Eye, Download, Trash2, Sparkles, X, RotateCw, Search,
-  ExternalLink, Check, Copy, ChevronRight, ArrowUp, AlertTriangle
+  ExternalLink, Check, Copy, ChevronRight, ArrowUp, AlertTriangle,
+  Database, Server, Play, Square, Plus, Terminal
 } from 'lucide-react';
 import { WorkspaceFile } from '../types';
 import { useI18n } from '../i18n/I18nContext';
@@ -49,16 +50,184 @@ export const WorkspaceDrawer: React.FC<WorkspaceDrawerProps> = ({
   const [saveSuccess, setSaveSuccess] = useState<boolean>(false);
 
   // Git Panel State
-  const [drawerTab, setDrawerTab] = useState<'files' | 'git'>('files');
+  const [drawerTab, setDrawerTab] = useState<'files' | 'git' | 'services'>('files');
   const [gitStatus, setGitStatus] = useState<any>(null);
   const [isGitLoading, setIsGitLoading] = useState<boolean>(false);
   const [gitShowLimit, setGitShowLimit] = useState<number>(GIT_PAGE_STEP);
   const [commitMsg, setCommitMsg] = useState<string>('');
   const [isAiCommitLoading, setIsAiCommitLoading] = useState<boolean>(false);
   const [isPushing, setIsPushing] = useState<boolean>(false);
+  const [isInitGit, setIsInitGit] = useState<boolean>(false);
   const [gitNotice, setGitNotice] = useState<string>('');
 
+  // Shared Workspace Services State (SQLite Databases & Live Servers)
+  const [dbList, setDbList] = useState<Array<{ path: string; name: string; size: number; table_count: number }>>([]);
+  const [selectedDb, setSelectedDb] = useState<string>('');
+  const [dbInspect, setDbInspect] = useState<any>(null);
+  const [newDbName, setNewDbName] = useState<string>('');
+  const [showCreateDb, setShowCreateDb] = useState<boolean>(false);
+  const [sqlInput, setSqlInput] = useState<string>('SELECT name, type FROM sqlite_master WHERE type IN (\'table\', \'view\');');
+  const [sqlResult, setSqlResult] = useState<any>(null);
+  const [sqlError, setSqlError] = useState<string>('');
+  const [isServicesLoading, setIsServicesLoading] = useState<boolean>(false);
+  const [servers, setServers] = useState<Array<any>>([]);
+  const [serverCmdInput, setServerCmdInput] = useState<string>('');
+  const [serverPortInput, setServerPortInput] = useState<string>('8080');
+  const [serverLogs, setServerLogs] = useState<{ taskId: string; lines: string[]; title: string } | null>(null);
+  const [serviceNotice, setServiceNotice] = useState<string>('');
+
   const projectQuerySuffix = activeProject ? `&project=${encodeURIComponent(activeProject)}` : '';
+
+  const fetchServices = useCallback(async () => {
+    setIsServicesLoading(true);
+    setServiceNotice('');
+    try {
+      const q = activeProject ? `?project=${encodeURIComponent(activeProject)}` : '';
+      const [dbRes, srvRes] = await Promise.all([
+        fetch(`/api/workspace/db/list${q}`),
+        fetch(`/api/workspace/servers${q}`),
+      ]);
+      if (dbRes.ok) {
+        const d = await dbRes.json();
+        const items = Array.isArray(d.databases) ? d.databases : [];
+        setDbList(items);
+        setSelectedDb((prev) => (prev && items.some((x: any) => x.path === prev) ? prev : (items[0]?.path || '')));
+      }
+      if (srvRes.ok) {
+        const s = await srvRes.json();
+        setServers(Array.isArray(s.servers) ? s.servers : []);
+      }
+    } catch {} finally {
+      setIsServicesLoading(false);
+    }
+  }, [activeProject]);
+
+  const inspectSelectedDb = useCallback(async (dbPath: string) => {
+    if (!dbPath) {
+      setDbInspect(null);
+      return;
+    }
+    try {
+      const params = new URLSearchParams({ path: dbPath });
+      if (activeProject) params.set('project', activeProject);
+      const res = await fetch(`/api/workspace/db/inspect?${params.toString()}`);
+      if (res.ok) {
+        setDbInspect(await res.json());
+      }
+    } catch {}
+  }, [activeProject]);
+
+  useEffect(() => {
+    if (drawerTab === 'services' && isOpen) {
+      fetchServices();
+    }
+  }, [drawerTab, isOpen, fetchServices]);
+
+  useEffect(() => {
+    if (drawerTab === 'services' && selectedDb) {
+      inspectSelectedDb(selectedDb);
+    }
+  }, [drawerTab, selectedDb, inspectSelectedDb]);
+
+  const handleCreateDatabase = async () => {
+    const clean = newDbName.trim();
+    if (!clean) return;
+    setServiceNotice('');
+    try {
+      const res = await fetch('/api/workspace/db/create', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: clean, project: activeProject }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.detail || 'Create DB failed');
+      setNewDbName('');
+      setShowCreateDb(false);
+      await fetchServices();
+      if (data.path) setSelectedDb(data.path);
+    } catch (e: any) {
+      setServiceNotice(e.message || 'Create DB failed');
+    }
+  };
+
+  const handleRunSql = async () => {
+    if (!selectedDb || !sqlInput.trim()) return;
+    setSqlError('');
+    try {
+      const res = await fetch('/api/workspace/db/query', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ path: selectedDb, sql: sqlInput.trim(), project: activeProject }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.detail || 'Query failed');
+      setSqlResult(data);
+      inspectSelectedDb(selectedDb);
+    } catch (e: any) {
+      setSqlError(e.message || 'Query failed');
+    }
+  };
+
+  const handleStartServer = async (cmdOverride?: string, portOverride?: number, nameOverride?: string) => {
+    const cmd = (cmdOverride || serverCmdInput).trim();
+    if (!cmd) return;
+    setServiceNotice('');
+    const pNum = portOverride ?? (parseInt(serverPortInput, 10) || undefined);
+    try {
+      const res = await fetch('/api/workspace/servers/start', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ command: cmd, port: pNum, name: nameOverride || '', project: activeProject }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.detail || 'Failed to start server');
+      if (!cmdOverride) setServerCmdInput('');
+      await fetchServices();
+    } catch (e: any) {
+      setServiceNotice(e.message || 'Failed to start server');
+    }
+  };
+
+  const handleStopServer = async (taskId: string) => {
+    try {
+      await fetch('/api/workspace/servers/stop', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ task_id: taskId }),
+      });
+      await fetchServices();
+    } catch {}
+  };
+
+  const handleViewServerLogs = async (taskId: string, title: string) => {
+    try {
+      const res = await fetch(`/api/workspace/servers/${encodeURIComponent(taskId)}/logs`);
+      if (res.ok) {
+        const data = await res.json();
+        setServerLogs({ taskId, lines: data.lines || [], title });
+      }
+    } catch {}
+  };
+
+  const handleInitGitRepo = async () => {
+    setIsInitGit(true);
+    setGitNotice('');
+    try {
+      const res = await fetch('/api/git/init', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ project: activeProject, default_branch: 'main', create_gitignore: true }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.detail || 'git init failed');
+      setGitNotice(t('git_init_success', '✅ 已成功初始化為 Git 儲存庫（分支 main）'));
+      await fetchGitStatus();
+    } catch (err: any) {
+      setGitNotice(t('operation_failed', '操作失敗: {error}', { error: err.message }));
+    } finally {
+      setIsInitGit(false);
+    }
+  };
 
   const fetchGitStatus = async () => {
     setIsGitLoading(true);
@@ -405,19 +574,19 @@ export const WorkspaceDrawer: React.FC<WorkspaceDrawerProps> = ({
           </div>
         </div>
 
-        {/* Top Tab Bar: Files vs Git */}
-        <div className="grid grid-cols-2 p-1.5 mx-3 mt-2 rounded-xl bg-black/40 border border-white/10 text-xs">
+        {/* Top Tab Bar: Files vs Git vs Services */}
+        <div className="grid grid-cols-3 p-1.5 mx-3 mt-2 rounded-xl bg-black/40 border border-white/10 text-[11px] gap-1">
           <button
             type="button"
             onClick={() => setDrawerTab('files')}
-            className={`py-1.5 px-3 rounded-lg font-semibold flex items-center justify-center gap-1.5 transition-all ${
+            className={`py-1.5 px-2 rounded-lg font-semibold flex items-center justify-center gap-1 transition-all truncate ${
               drawerTab === 'files'
                 ? 'bg-cyan-500/20 text-cyan-200 border border-cyan-400/40 shadow-sm'
                 : 'text-slate-400 hover:text-white'
             }`}
           >
-            <Folder className="w-3.5 h-3.5 text-cyan-400" />
-            <span>{t('file_explorer', '檔案總管')} ({totalCount})</span>
+            <Folder className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+            <span className="truncate">{t('file_explorer', '檔案總管')} ({totalCount})</span>
           </button>
           <button
             type="button"
@@ -425,18 +594,304 @@ export const WorkspaceDrawer: React.FC<WorkspaceDrawerProps> = ({
               setDrawerTab('git');
               fetchGitStatus();
             }}
-            className={`py-1.5 px-3 rounded-lg font-semibold flex items-center justify-center gap-1.5 transition-all ${
+            className={`py-1.5 px-2 rounded-lg font-semibold flex items-center justify-center gap-1 transition-all truncate ${
               drawerTab === 'git'
                 ? 'bg-emerald-500/20 text-emerald-200 border border-emerald-400/40 shadow-sm'
                 : 'text-slate-400 hover:text-white'
             }`}
           >
-            <GitBranch className="w-3.5 h-3.5 text-emerald-400" />
-            <span>{t('git_repo', 'Git 版本庫')}</span>
+            <GitBranch className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+            <span className="truncate">{t('git_repo', 'Git 版本庫')}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setDrawerTab('services');
+              fetchServices();
+            }}
+            className={`py-1.5 px-2 rounded-lg font-semibold flex items-center justify-center gap-1 transition-all truncate ${
+              drawerTab === 'services'
+                ? 'bg-violet-500/20 text-violet-200 border border-violet-400/40 shadow-sm'
+                : 'text-slate-400 hover:text-white'
+            }`}
+          >
+            <Database className="w-3.5 h-3.5 text-violet-400 shrink-0" />
+            <span className="truncate">{t('workspace_services_tab', '服務 (DB/服)')}</span>
           </button>
         </div>
 
-        {drawerTab === 'git' ? (
+        {drawerTab === 'services' ? (
+          /* Shared Agent-Cooperative Services Panel: SQLite DB + Live Dev Servers */
+          <div className="flex-1 overflow-y-auto p-4 space-y-4">
+            <div className="px-3 py-2 rounded-xl bg-violet-500/10 border border-violet-500/25 flex items-center justify-between gap-2 text-[11px] text-violet-200">
+              <span className="flex items-center gap-1.5">
+                <Sparkles className="w-3.5 h-3.5 text-violet-300 shrink-0" />
+                <span>{t('services_agent_sync_badge', '與 AI Agent 即時同步共用：Agent 建立的資料庫與伺服器會自動顯示於此')}</span>
+              </span>
+              <button type="button" onClick={fetchServices} className="p-1 rounded hover:bg-white/10 text-violet-200 shrink-0" title={t('refresh', '重新整理')}>
+                <RotateCw className={`w-3.5 h-3.5 ${isServicesLoading ? 'animate-spin' : ''}`} />
+              </button>
+            </div>
+
+            {serviceNotice && (
+              <div className="p-2.5 rounded-xl bg-rose-500/10 border border-rose-500/30 text-xs text-rose-200">
+                {serviceNotice}
+              </div>
+            )}
+
+            {/* Database (SQLite) Section */}
+            <div className="p-3.5 rounded-2xl bg-black/40 border border-white/10 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-xs font-semibold text-zinc-100">
+                  <Database className="w-4 h-4 text-cyan-400" />
+                  <span>{t('services_db_title', '資料庫 (SQLite)')}</span>
+                  <span className="text-[10px] font-mono px-1.5 py-0.2 rounded bg-white/10 text-zinc-300">{dbList.length}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowCreateDb((v) => !v)}
+                  className="px-2 py-1 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/30 text-cyan-200 text-[11px] flex items-center gap-1"
+                >
+                  <Plus className="w-3 h-3" />
+                  <span>{t('services_db_create', '新建資料庫')}</span>
+                </button>
+              </div>
+
+              {showCreateDb && (
+                <div className="flex gap-1.5">
+                  <input
+                    type="text"
+                    value={newDbName}
+                    onChange={(e) => setNewDbName(e.target.value)}
+                    placeholder="data/app.db"
+                    className="flex-1 px-2.5 py-1.5 rounded-lg bg-black/50 border border-white/15 text-xs font-mono text-zinc-100 focus:outline-none focus:border-cyan-400"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleCreateDatabase}
+                    disabled={!newDbName.trim()}
+                    className="px-3 py-1.5 rounded-lg glass-button-primary text-xs font-semibold text-zinc-950 disabled:opacity-40"
+                  >
+                    {t('create', '建立')}
+                  </button>
+                </div>
+              )}
+
+              {dbList.length === 0 ? (
+                <div className="py-4 text-center text-xs text-zinc-500">
+                  {t('services_db_empty', '此專案尚無 SQLite 資料庫檔案，可點擊「新建資料庫」或請 Agent 建立。')}
+                </div>
+              ) : (
+                <>
+                  <div className="space-y-1 max-h-32 overflow-y-auto">
+                    {dbList.map((d) => (
+                      <button
+                        key={d.path}
+                        type="button"
+                        onClick={() => setSelectedDb(d.path)}
+                        className={`w-full px-2.5 py-1.5 rounded-lg text-left text-xs font-mono flex items-center justify-between transition-colors ${
+                          selectedDb === d.path
+                            ? 'bg-cyan-500/15 border border-cyan-500/30 text-cyan-100'
+                            : 'bg-white/[0.02] border border-transparent hover:bg-white/[0.05] text-zinc-300'
+                        }`}
+                      >
+                        <span className="truncate">{d.path}</span>
+                        <span className="text-[10px] text-zinc-400 shrink-0">{d.table_count} tables · {formatSize(d.size)}</span>
+                      </button>
+                    ))}
+                  </div>
+
+                  {dbInspect && (
+                    <div className="pt-2 border-t border-white/10 space-y-2">
+                      <div className="flex flex-wrap gap-1.5">
+                        {(dbInspect.tables || []).length === 0 ? (
+                          <span className="text-[11px] text-zinc-500">(無資料表)</span>
+                        ) : (
+                          (dbInspect.tables || []).map((tbl: any) => (
+                            <button
+                              key={tbl.name}
+                              type="button"
+                              onClick={() => setSqlInput(`SELECT * FROM "${tbl.name}" LIMIT 50;`)}
+                              className="px-2 py-0.5 rounded bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-[10.5px] font-mono text-zinc-200"
+                              title={(tbl.columns || []).map((c: any) => `${c.name}:${c.type}`).join(', ')}
+                            >
+                              {tbl.name} <span className="text-cyan-400">({tbl.row_count})</span>
+                            </button>
+                          ))
+                        )}
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <textarea
+                          rows={2}
+                          value={sqlInput}
+                          onChange={(e) => setSqlInput(e.target.value)}
+                          className="w-full px-2.5 py-1.5 rounded-lg bg-black/50 border border-white/15 text-[11px] font-mono text-zinc-100 focus:outline-none focus:border-cyan-400 resize-y"
+                        />
+                        <div className="flex items-center justify-between">
+                          <span className="text-[10px] text-zinc-500 font-mono">{selectedDb}</span>
+                          <button
+                            type="button"
+                            onClick={handleRunSql}
+                            className="px-2.5 py-1 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-500/35 text-cyan-200 text-[11px] font-semibold flex items-center gap-1"
+                          >
+                            <Play className="w-3 h-3" />
+                            <span>{t('services_db_run_sql', '執行 SQL')}</span>
+                          </button>
+                        </div>
+                        {sqlError && <div className="text-[11px] text-rose-300 font-mono">{sqlError}</div>}
+                        {sqlResult && (
+                          <div className="max-h-40 overflow-auto rounded-lg border border-white/10 bg-black/60 text-[10.5px] font-mono">
+                            {sqlResult.columns?.length > 0 ? (
+                              <table className="w-full text-left border-collapse">
+                                <thead>
+                                  <tr className="bg-white/[0.06] text-zinc-300">
+                                    {sqlResult.columns.map((col: string) => (
+                                      <th key={col} className="px-2 py-1 border-b border-white/10 whitespace-nowrap">{col}</th>
+                                    ))}
+                                  </tr>
+                                </thead>
+                                <tbody>
+                                  {(sqlResult.rows || []).map((row: any[], ri: number) => (
+                                    <tr key={ri} className="border-b border-white/[0.04] text-zinc-400">
+                                      {row.map((cell: any, ci: number) => (
+                                        <td key={ci} className="px-2 py-1 whitespace-nowrap max-w-[140px] truncate">{String(cell ?? 'NULL')}</td>
+                                      ))}
+                                    </tr>
+                                  ))}
+                                </tbody>
+                              </table>
+                            ) : (
+                              <div className="p-2 text-emerald-300">
+                                OK · {sqlResult.rows_affected} row(s) affected ({sqlResult.duration_ms}ms)
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
+
+            {/* Live Servers Section */}
+            <div className="p-3.5 rounded-2xl bg-black/40 border border-white/10 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-xs font-semibold text-zinc-100">
+                  <Server className="w-4 h-4 text-emerald-400" />
+                  <span>{t('services_servers_title', '本機伺服器 (Dev Servers)')}</span>
+                  <span className="text-[10px] font-mono px-1.5 py-0.2 rounded bg-white/10 text-zinc-300">
+                    {servers.filter((s) => s.running).length}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => handleStartServer(`python -m http.server ${parseInt(serverPortInput, 10) || 8080}`, parseInt(serverPortInput, 10) || 8080, 'Static HTTP')}
+                  className="px-2 py-1 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-emerald-200 text-[11px] flex items-center gap-1"
+                >
+                  <Play className="w-3 h-3" />
+                  <span>HTTP :{parseInt(serverPortInput, 10) || 8080}</span>
+                </button>
+              </div>
+
+              <div className="flex gap-1.5">
+                <input
+                  type="text"
+                  value={serverCmdInput}
+                  onChange={(e) => setServerCmdInput(e.target.value)}
+                  placeholder="npm run dev / python app.py"
+                  className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg bg-black/50 border border-white/15 text-xs font-mono text-zinc-100 focus:outline-none focus:border-emerald-400"
+                />
+                <input
+                  type="number"
+                  value={serverPortInput}
+                  onChange={(e) => setServerPortInput(e.target.value)}
+                  placeholder="Port"
+                  className="w-16 px-2 py-1.5 rounded-lg bg-black/50 border border-white/15 text-xs font-mono text-zinc-100 focus:outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={() => handleStartServer()}
+                  disabled={!serverCmdInput.trim()}
+                  className="px-2.5 py-1.5 rounded-lg glass-button-primary text-xs font-semibold text-zinc-950 disabled:opacity-40 shrink-0"
+                >
+                  {t('services_servers_start', '啟動')}
+                </button>
+              </div>
+
+              {servers.length === 0 ? (
+                <div className="py-3 text-center text-xs text-zinc-500">
+                  {t('services_servers_empty', '目前無運行中的背景伺服器（可由此啟動或由 Agent 調用 background_process）。')}
+                </div>
+              ) : (
+                <div className="space-y-1.5">
+                  {servers.map((srv) => (
+                    <div key={srv.task_id} className="p-2 rounded-xl bg-white/[0.03] border border-white/10 space-y-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <span className={`w-2 h-2 rounded-full shrink-0 ${srv.running ? 'bg-emerald-400 animate-pulse' : 'bg-zinc-500'}`} />
+                          <span className="text-xs font-mono text-zinc-100 truncate">{srv.command}</span>
+                          <span className="text-[9.5px] px-1.5 py-0.2 rounded bg-white/10 text-zinc-300 shrink-0">
+                            {srv.started_by === 'agent' ? 'Agent' : 'User'}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-1 shrink-0">
+                          {srv.url && srv.running && (
+                            <a
+                              href={srv.url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="p-1 rounded hover:bg-white/10 text-cyan-300"
+                              title={srv.url}
+                            >
+                              <ExternalLink className="w-3.5 h-3.5" />
+                            </a>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => handleViewServerLogs(srv.task_id, srv.command)}
+                            className="p-1 rounded hover:bg-white/10 text-zinc-300"
+                            title="Logs"
+                          >
+                            <Terminal className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleStopServer(srv.task_id)}
+                            className="p-1 rounded hover:bg-rose-500/20 text-rose-300"
+                            title={t('stop', '停止')}
+                          >
+                            <Square className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                      <div className="text-[10px] font-mono text-zinc-500 flex items-center gap-2">
+                        <span>PID {srv.pid}</span>
+                        {srv.port && <span className="text-emerald-400">:{srv.port}</span>}
+                        <span>{srv.uptime_s}s</span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {serverLogs && (
+                <div className="p-2.5 rounded-xl bg-black/70 border border-white/15 space-y-1.5">
+                  <div className="flex items-center justify-between text-[11px] font-mono text-zinc-300">
+                    <span className="truncate">{serverLogs.title}</span>
+                    <button type="button" onClick={() => setServerLogs(null)} className="text-zinc-500 hover:text-white">
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                  <pre className="max-h-36 overflow-y-auto text-[10.5px] font-mono text-zinc-400 whitespace-pre-wrap break-all">
+                    {serverLogs.lines.join('\n') || '(no logs)'}
+                  </pre>
+                </div>
+              )}
+            </div>
+          </div>
+        ) : drawerTab === 'git' ? (
           /* Git Visual Panel */
           <div className="flex-1 overflow-y-auto p-4 space-y-4">
             <div className="p-3 rounded-2xl bg-black/40 border border-emerald-500/30 space-y-2">
@@ -463,8 +918,22 @@ export const WorkspaceDrawer: React.FC<WorkspaceDrawerProps> = ({
               {isGitLoading ? (
                 <div className="py-6 text-center text-xs text-slate-400">{t('git_loading', '讀取 Git 狀態中...')}</div>
               ) : !gitStatus?.is_git ? (
-                <div className="p-4 rounded-xl bg-black/30 text-center text-xs text-slate-400 border border-white/5">
-                  {t('git_not_repo', '目前專案非 Git 版本庫')}
+                <div className="p-4 rounded-xl bg-black/30 text-center text-xs text-slate-400 border border-white/10 space-y-3">
+                  <div>
+                    <p className="font-semibold text-zinc-200">{t('git_not_repo', '目前專案非 Git 版本庫')}</p>
+                    <p className="text-[11px] text-zinc-500 mt-1">
+                      {t('git_init_desc', '初始化後即可使用 Git 分支管理、Diff 追蹤與一鍵 Commit & Push 到 GitHub（同時自動建立 .gitignore）。')}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={isInitGit}
+                    onClick={handleInitGitRepo}
+                    className="w-full py-2 px-3 rounded-xl glass-button-primary text-xs font-semibold text-zinc-950 flex items-center justify-center gap-1.5 disabled:opacity-50"
+                  >
+                    <GitBranch className="w-3.5 h-3.5" />
+                    <span>{isInitGit ? t('git_init_running', '正在初始化 Git 儲存庫...') : t('git_init_btn', '一鍵初始化為 Git 儲存庫')}</span>
+                  </button>
                 </div>
               ) : (gitStatus?.total_changes ?? 0) === 0 ? (
                 <div className="p-4 rounded-xl bg-emerald-950/20 text-center text-xs text-emerald-300 border border-emerald-500/30">

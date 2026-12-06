@@ -107,6 +107,18 @@ class Database:
             if "images" not in columns:
                 cursor.execute("ALTER TABLE messages ADD COLUMN images TEXT DEFAULT '[]'")
 
+            # Auto-migrate: add mode ('chat' | 'code') and project columns to sessions
+            cursor.execute("PRAGMA table_info(sessions)")
+            sess_columns = [col[1] for col in cursor.fetchall()]
+            if "mode" not in sess_columns:
+                cursor.execute("ALTER TABLE sessions ADD COLUMN mode TEXT DEFAULT 'chat'")
+                cursor.execute(
+                    "UPDATE sessions SET mode = 'code' "
+                    "WHERE id IN (SELECT session_id FROM agent_sessions)"
+                )
+            if "project" not in sess_columns:
+                cursor.execute("ALTER TABLE sessions ADD COLUMN project TEXT DEFAULT ''")
+
             conn.commit()
 
         # Seed or upgrade default personas
@@ -163,16 +175,33 @@ class Database:
             conn.commit()
 
     # Session CRUD
-    def create_session(self, title: str = "新對話", persona_id: str = "assistant", session_id: Optional[str] = None) -> Dict[str, Any]:
+    def create_session(
+        self,
+        title: str = "新對話",
+        persona_id: str = "assistant",
+        session_id: Optional[str] = None,
+        mode: str = "chat",
+        project: str = "",
+    ) -> Dict[str, Any]:
         session_id = session_id or str(uuid.uuid4())
+        safe_mode = mode if mode in ("chat", "code") else "chat"
+        safe_project = project or ""
         now = datetime.now().isoformat()
         with self.get_connection() as conn:
             conn.execute(
-                "INSERT OR REPLACE INTO sessions (id, title, persona_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
-                (session_id, title, persona_id, now, now)
+                "INSERT OR REPLACE INTO sessions (id, title, persona_id, mode, project, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (session_id, title, persona_id, safe_mode, safe_project, now, now)
             )
             conn.commit()
-        return {"id": session_id, "title": title, "persona_id": persona_id, "created_at": now, "updated_at": now}
+        return {
+            "id": session_id,
+            "title": title,
+            "persona_id": persona_id,
+            "mode": safe_mode,
+            "project": safe_project,
+            "created_at": now,
+            "updated_at": now,
+        }
 
     def list_sessions(self) -> List[Dict[str, Any]]:
         with self.get_connection() as conn:
@@ -195,15 +224,28 @@ class Database:
             row = conn.execute("SELECT * FROM sessions WHERE id = ?", (session_id,)).fetchone()
             return dict(row) if row else None
 
-    def update_session(self, session_id: str, title: Optional[str] = None, persona_id: Optional[str] = None):
+    def update_session(
+        self,
+        session_id: str,
+        title: Optional[str] = None,
+        persona_id: Optional[str] = None,
+        mode: Optional[str] = None,
+        project: Optional[str] = None,
+    ):
+        fields: Dict[str, Any] = {"updated_at": datetime.now().isoformat()}
+        if title is not None:
+            fields["title"] = title
+        if persona_id is not None:
+            fields["persona_id"] = persona_id
+        if mode in ("chat", "code"):
+            fields["mode"] = mode
+        if project is not None:
+            fields["project"] = project
+        if len(fields) <= 1:
+            return
+        cols = ", ".join(f"{k} = ?" for k in fields)
         with self.get_connection() as conn:
-            now = datetime.now().isoformat()
-            if title and persona_id:
-                conn.execute("UPDATE sessions SET title = ?, persona_id = ?, updated_at = ? WHERE id = ?", (title, persona_id, now, session_id))
-            elif title:
-                conn.execute("UPDATE sessions SET title = ?, updated_at = ? WHERE id = ?", (title, now, session_id))
-            elif persona_id:
-                conn.execute("UPDATE sessions SET persona_id = ?, updated_at = ? WHERE id = ?", (persona_id, now, session_id))
+            conn.execute(f"UPDATE sessions SET {cols} WHERE id = ?", (*fields.values(), session_id))
             conn.commit()
 
     def delete_session(self, session_id: str):

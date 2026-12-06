@@ -146,6 +146,21 @@
           <span data-i18n="btn_close_all_clients">一鍵關閉所有客戶端</span>
         </button>
       </div>
+
+      <!-- Ollama Auto-Start Toggle (for Ollama vs LM Studio choice) -->
+      <div class="env-row env-ollama-row" id="ollama-autostart-row">
+        <div class="ollama-info">
+          <div class="ollama-title-line">
+            <span class="ollama-title" data-i18n="ollama_autostart_title">自動開啟本機 Ollama 引擎</span>
+            <span class="ollama-badge-rec" data-i18n="ollama_autostart_badge">整合最完整 · 推薦</span>
+          </div>
+          <p class="ollama-note" data-i18n="ollama_autostart_desc">Ollama 與 Aether 的整合最完整（背景自動啟動、模型預熱秒回、一鍵下載與即時日誌）；若改用 LM Studio 或雲端 API，可關閉此項以免背景佔用記憶體。</p>
+        </div>
+        <label class="lg-switch" title="Ollama Auto-Start">
+          <input type="checkbox" id="toggle-auto-ollama" checked>
+          <span class="lg-switch-slider"></span>
+        </label>
+      </div>
     </section>
 
     <!-- Mode Selection Prompt -->

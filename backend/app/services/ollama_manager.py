@@ -39,36 +39,126 @@ _started: Optional[subprocess.Popen] = None
 _adopted_pid: Optional[int] = None
 
 # Live log ring buffer & SSE subscribers
-_LOG_BUFFER: Deque[str] = deque(maxlen=250)
+_LOG_BUFFER: Deque[Dict[str, Any]] = deque(maxlen=250)
 _LOG_LOCK = threading.Lock()
-_LOG_SUBSCRIBERS: Set[Tuple[asyncio.AbstractEventLoop, "asyncio.Queue[str]"]] = set()
+_LOG_SUBSCRIBERS: Set[Tuple[asyncio.AbstractEventLoop, "asyncio.Queue[Dict[str, Any]]"]] = set()
 
 # Warmup state
 _WARMED_KEY: Optional[Tuple[str, str, int]] = None
 _WARMING_UP: bool = False
 _ACTIVE_MODEL: str = ""
 
+OLLAMA_LOG_I18N: Dict[str, Dict[str, str]] = {
+    "zh-TW": {
+        "starting_engine": "[Aether] 正在啟動本機 Ollama 引擎 ({host})...",
+        "start_failed": "[Aether] 啟動 Ollama 失敗：{error}",
+        "ready": "[Aether] Ollama 引擎已就緒於 {base_url}",
+        "warmup_start": "[Aether] 正在預熱載入模型 {model} (ctx={num_ctx}) 至記憶體...",
+        "warmup_unreachable": "[Aether] 無法連線 Ollama，略過模型 {model} 預熱",
+        "warmup_done": "[Aether] 模型 {model} 預熱完成，已常駐記憶體 ({elapsed}s)",
+        "warmup_http_error": "[Aether] 模型 {model} 預熱返回 HTTP {status_code}",
+        "warmup_error": "[Aether] 模型 {model} 預熱異常：{error}",
+        "stopped": "[Aether] 已關閉 Aether 啟動的 Ollama 引擎",
+        "pull_start": "[Aether] 開始下載模型 {model}...",
+        "pull_failed": "[Aether] 下載 {model} 失敗 ({status_code}): {body}",
+        "pull_error": "[Aether] 下載 {model} 發生錯誤: {error}",
+        "pull_done": "[Aether] 模型 {model} 下載與校驗完成",
+    },
+    "zh-CN": {
+        "starting_engine": "[Aether] 正在启动本地 Ollama 引擎 ({host})...",
+        "start_failed": "[Aether] 启动 Ollama 失败：{error}",
+        "ready": "[Aether] Ollama 引擎已就绪于 {base_url}",
+        "warmup_start": "[Aether] 正在预热加载模型 {model} (ctx={num_ctx}) 至内存...",
+        "warmup_unreachable": "[Aether] 无法连接 Ollama，跳过模型 {model} 预热",
+        "warmup_done": "[Aether] 模型 {model} 预热完成，已常驻内存 ({elapsed}s)",
+        "warmup_http_error": "[Aether] 模型 {model} 预热返回 HTTP {status_code}",
+        "warmup_error": "[Aether] 模型 {model} 预热异常：{error}",
+        "stopped": "[Aether] 已关闭 Aether 启动的 Ollama 引擎",
+        "pull_start": "[Aether] 开始下载模型 {model}...",
+        "pull_failed": "[Aether] 下载 {model} 失败 ({status_code}): {body}",
+        "pull_error": "[Aether] 下载 {model} 发生错误: {error}",
+        "pull_done": "[Aether] 模型 {model} 下载与校验完成",
+    },
+    "en": {
+        "starting_engine": "[Aether] Starting local Ollama engine ({host})...",
+        "start_failed": "[Aether] Failed to start Ollama: {error}",
+        "ready": "[Aether] Ollama engine ready at {base_url}",
+        "warmup_start": "[Aether] Warming up model {model} (ctx={num_ctx}) into memory...",
+        "warmup_unreachable": "[Aether] Cannot reach Ollama; skipping warmup for {model}",
+        "warmup_done": "[Aether] Model {model} warmed up and resident in memory ({elapsed}s)",
+        "warmup_http_error": "[Aether] Model {model} warmup returned HTTP {status_code}",
+        "warmup_error": "[Aether] Model {model} warmup error: {error}",
+        "stopped": "[Aether] Stopped the Ollama engine started by Aether",
+        "pull_start": "[Aether] Starting download for model {model}...",
+        "pull_failed": "[Aether] Failed to download {model} ({status_code}): {body}",
+        "pull_error": "[Aether] Error downloading {model}: {error}",
+        "pull_done": "[Aether] Model {model} downloaded and verified",
+    },
+    "ja": {
+        "starting_engine": "[Aether] ローカル Ollama エンジンを起動しています ({host})...",
+        "start_failed": "[Aether] Ollama の起動に失敗しました：{error}",
+        "ready": "[Aether] Ollama エンジンの準備が完了しました ({base_url})",
+        "warmup_start": "[Aether] モデル {model} (ctx={num_ctx}) をメモリへプリロード中...",
+        "warmup_unreachable": "[Aether] Ollama に接続できないため {model} のウォームアップをスキップしました",
+        "warmup_done": "[Aether] モデル {model} のウォームアップが完了しメモリに常駐しました ({elapsed}s)",
+        "warmup_http_error": "[Aether] モデル {model} のウォームアップが HTTP {status_code} を返しました",
+        "warmup_error": "[Aether] モデル {model} のウォームアップ例外：{error}",
+        "stopped": "[Aether] Aether が起動した Ollama エンジンを停止しました",
+        "pull_start": "[Aether] モデル {model} のダウンロードを開始しています...",
+        "pull_failed": "[Aether] {model} のダウンロードに失敗しました ({status_code}): {body}",
+        "pull_error": "[Aether] {model} のダウンロード中にエラーが発生しました: {error}",
+        "pull_done": "[Aether] モデル {model} のダウンロードと検証が完了しました",
+    },
+}
 
-def _emit_log(line: str, write_to_file: bool = True) -> None:
-    """Append a line to the live log buffer, stdout, optional log file, and all active SSE subscribers."""
-    clean = (line or "").rstrip("\r\n")
-    if not clean:
+
+def format_log_entry(entry: Any, lang: str = "zh-TW") -> Dict[str, Any]:
+    """Render a structured or raw log entry into the requested language."""
+    if isinstance(entry, str):
+        return {"text": entry, "key": None}
+    key = entry.get("key")
+    if key:
+        table = OLLAMA_LOG_I18N.get(lang) or OLLAMA_LOG_I18N["zh-TW"]
+        tpl = table.get(key) or OLLAMA_LOG_I18N["en"].get(key) or entry.get("raw") or key
+        try:
+            text = tpl.format(**(entry.get("params") or {}))
+        except Exception:
+            text = tpl
+        return {"text": text, "key": key}
+    return {"text": str(entry.get("raw") or ""), "key": None}
+
+
+def _emit_log_entry(entry: Dict[str, Any], write_to_file: bool = True) -> None:
+    text = format_log_entry(entry, "zh-TW")["text"].rstrip("\r\n")
+    if not text:
         return
     with _LOG_LOCK:
-        _LOG_BUFFER.append(clean)
+        _LOG_BUFFER.append(entry)
         subs = list(_LOG_SUBSCRIBERS)
     if write_to_file:
         try:
             LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
             with open(LOG_FILE, "a", encoding="utf-8", errors="replace") as f:
-                f.write(clean + "\n")
+                f.write(text + "\n")
         except OSError:
             pass
     for loop, q in subs:
         try:
-            loop.call_soon_threadsafe(q.put_nowait, clean)
+            loop.call_soon_threadsafe(q.put_nowait, entry)
         except Exception:
             pass
+
+
+def _emit_event(key: str, write_to_file: bool = True, **params: Any) -> None:
+    _emit_log_entry({"key": key, "params": params}, write_to_file=write_to_file)
+
+
+def _emit_log(line: str, write_to_file: bool = True) -> None:
+    """Append a raw line (e.g. Ollama stdout) to the live log buffer and active SSE subscribers."""
+    clean = (line or "").rstrip("\r\n")
+    if not clean:
+        return
+    _emit_log_entry({"raw": clean}, write_to_file=write_to_file)
 
 
 def _pump_ollama_output(proc: subprocess.Popen) -> None:
@@ -90,34 +180,46 @@ def _pump_ollama_output(proc: subprocess.Popen) -> None:
             pass
 
 
-def get_recent_logs(limit: int = 80) -> List[str]:
-    """Return recent lines from memory buffer, falling back to LOG_FILE tail on cold read."""
+def get_recent_log_events(limit: int = 80, lang: str = "zh-TW") -> List[Dict[str, Any]]:
+    """Return recent log events rendered in `lang`."""
     with _LOG_LOCK:
         if _LOG_BUFFER:
-            return list(_LOG_BUFFER)[-limit:]
+            entries = list(_LOG_BUFFER)[-limit:]
+            return [format_log_entry(e, lang) for e in entries]
     try:
         if LOG_FILE.exists():
             lines = LOG_FILE.read_text(encoding="utf-8", errors="replace").splitlines()
-            return lines[-limit:]
+            return [{"text": ln, "key": None} for ln in lines[-limit:]]
     except OSError:
         pass
     return []
 
 
-async def subscribe_logs() -> AsyncGenerator[str, None]:
-    """Yield live log lines as they arrive."""
+def get_recent_logs(limit: int = 80, lang: str = "zh-TW") -> List[str]:
+    """Return recent lines as formatted strings."""
+    return [ev["text"] for ev in get_recent_log_events(limit, lang=lang)]
+
+
+async def subscribe_log_events(lang: str = "zh-TW") -> AsyncGenerator[Dict[str, Any], None]:
+    """Yield live log events ({text, key}) localized to `lang`."""
     loop = asyncio.get_running_loop()
-    q: asyncio.Queue[str] = asyncio.Queue(maxsize=256)
+    q: asyncio.Queue[Dict[str, Any]] = asyncio.Queue(maxsize=256)
     entry = (loop, q)
     with _LOG_LOCK:
         _LOG_SUBSCRIBERS.add(entry)
     try:
         while True:
-            line = await q.get()
-            yield line
+            item = await q.get()
+            yield format_log_entry(item, lang)
     finally:
         with _LOG_LOCK:
             _LOG_SUBSCRIBERS.discard(entry)
+
+
+async def subscribe_logs(lang: str = "zh-TW") -> AsyncGenerator[str, None]:
+    """Yield live log lines as strings."""
+    async for ev in subscribe_log_events(lang=lang):
+        yield ev["text"]
 
 
 def get_runtime_status() -> Dict[str, Any]:
@@ -268,7 +370,7 @@ async def ensure_running(base_url: str, wait: bool = True) -> Dict[str, Any]:
                 kwargs["start_new_session"] = True
             try:
                 LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
-                _emit_log(f"[Aether] 正在啟動本機 Ollama 引擎 ({env['OLLAMA_HOST']})...")
+                _emit_event("starting_engine", host=env["OLLAMA_HOST"])
                 _started = subprocess.Popen(
                     [exe, "serve"],
                     env=env,
@@ -286,7 +388,7 @@ async def ensure_running(base_url: str, wait: bool = True) -> Dict[str, Any]:
                 print(f"[Ollama] 已在背景啟動 Ollama（PID {_started.pid}，{env['OLLAMA_HOST']}）")
             except OSError as e:
                 _started = None
-                _emit_log(f"[Aether] 啟動 Ollama 失敗：{e}")
+                _emit_event("start_failed", error=str(e))
                 return {"status": "failed", "base_url": base_url, "error": f"無法啟動 Ollama：{e}"}
 
         if not wait:
@@ -302,7 +404,7 @@ async def ensure_running(base_url: str, wait: bool = True) -> Dict[str, Any]:
                     clear_probe_cache()
                 except Exception:
                     pass
-                _emit_log(f"[Aether] Ollama 引擎已就緒於 {found}")
+                _emit_event("ready", base_url=found)
                 return {"status": "started", "base_url": found, "started_by_aether": True}
             if _started is not None and _started.poll() is not None:
                 tail = _log_tail()
@@ -332,13 +434,13 @@ async def warmup_model(base_url: str, model: str, context_window: int = 4096) ->
 
     _WARMING_UP = True
     _ACTIVE_MODEL = model
-    _emit_log(f"[Aether] 正在預熱載入模型 {model} (ctx={num_ctx}) 至記憶體...")
+    _emit_event("warmup_start", model=model, num_ctx=num_ctx)
     t0 = time.monotonic()
     try:
         found = await reachable_base(base_url, timeout=2.0)
         if not found:
             _WARMING_UP = False
-            _emit_log(f"[Aether] 無法連線 Ollama，略過模型 {model} 預熱")
+            _emit_event("warmup_unreachable", model=model)
             return False
         timeout = httpx.Timeout(90.0, connect=3.0)
         async with httpx.AsyncClient(timeout=timeout, **direct_connection_kwargs(found)) as client:
@@ -352,17 +454,17 @@ async def warmup_model(base_url: str, model: str, context_window: int = 4096) ->
                 },
             )
             if resp.status_code == 200:
-                elapsed = time.monotonic() - t0
+                elapsed = f"{time.monotonic() - t0:.1f}"
                 _WARMED_KEY = (found.rstrip("/"), model, num_ctx)
                 _WARMING_UP = False
-                _emit_log(f"[Aether] 模型 {model} 預熱完成，已常駐記憶體 ({elapsed:.1f}s)")
+                _emit_event("warmup_done", model=model, elapsed=elapsed)
                 return True
             _WARMING_UP = False
-            _emit_log(f"[Aether] 模型 {model} 預熱返回 HTTP {resp.status_code}")
+            _emit_event("warmup_http_error", model=model, status_code=resp.status_code)
             return False
     except Exception as e:
         _WARMING_UP = False
-        _emit_log(f"[Aether] 模型 {model} 預熱異常：{e}")
+        _emit_event("warmup_error", model=model, error=str(e))
         return False
     finally:
         _WARMING_UP = False
@@ -403,7 +505,7 @@ def stop_started() -> bool:
                 p.kill()
             except psutil.Error:
                 pass
-        _emit_log("[Aether] 已關閉 Aether 啟動的 Ollama 引擎")
+        _emit_event("stopped")
         print("[Ollama] 已關閉 Aether 啟動的 Ollama")
         return True
     except Exception as e:
@@ -435,13 +537,13 @@ async def installed_models(base_url: str) -> List[str]:
 
 async def pull_model(base_url: str, name: str) -> AsyncGenerator[Dict[str, Any], None]:
     """Download a model, yielding {"status", "completed", "total", "percent"} as Ollama reports progress."""
-    _emit_log(f"[Aether] 開始下載模型 {name}...")
+    _emit_event("pull_start", model=name)
     timeout = httpx.Timeout(None, connect=5.0)
     async with httpx.AsyncClient(timeout=timeout, **direct_connection_kwargs(base_url)) as client:
         async with client.stream("POST", f"{base_url}/api/pull", json={"model": name, "stream": True}) as resp:
             if resp.status_code != 200:
                 body = (await resp.aread()).decode("utf-8", errors="replace")
-                _emit_log(f"[Aether] 下載 {name} 失敗 ({resp.status_code}): {body[:200]}")
+                _emit_event("pull_failed", model=name, status_code=resp.status_code, body=body[:200])
                 yield {"status": "error", "error": f"Ollama 回應 {resp.status_code}：{body[:300]}"}
                 return
             async for line in resp.aiter_lines():
@@ -452,14 +554,14 @@ async def pull_model(base_url: str, name: str) -> AsyncGenerator[Dict[str, Any],
                 except json.JSONDecodeError:
                     continue
                 if data.get("error"):
-                    _emit_log(f"[Aether] 下載 {name} 發生錯誤: {data['error']}")
+                    _emit_event("pull_error", model=name, error=str(data["error"]))
                     yield {"status": "error", "error": data["error"]}
                     return
                 total = data.get("total") or 0
                 completed = data.get("completed") or 0
                 status = data.get("status", "")
                 if status == "success":
-                    _emit_log(f"[Aether] 模型 {name} 下載與校驗完成")
+                    _emit_event("pull_done", model=name)
                 yield {
                     "status": status,
                     "completed": completed,

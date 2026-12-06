@@ -26,7 +26,7 @@ interface SidebarProps {
   sessions: Session[];
   activeSessionId: string | null;
   onSelectSession: (id: string) => void;
-  onNewSession: () => void;
+  onNewSession: (mode?: 'chat' | 'code') => void;
   onDeleteSession: (id: string, e: React.MouseEvent) => void;
   personas: Persona[];
   selectedPersonaId: string;
@@ -89,6 +89,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const [, setIsSearching] = useState<boolean>(false);
   const [generatingTitleId, setGeneratingTitleId] = useState<string | null>(null);
   const [isAgentsExpanded, setIsAgentsExpanded] = useState<boolean>(true);
+  const [isChatGroupOpen, setIsChatGroupOpen] = useState<boolean>(true);
+  const [isCodeGroupOpen, setIsCodeGroupOpen] = useState<boolean>(true);
   const [isProjectMenuOpen, setIsProjectMenuOpen] = useState<boolean>(false);
   const [isProjectSettingsOpen, setIsProjectSettingsOpen] = useState<boolean>(false);
 
@@ -172,6 +174,57 @@ export const Sidebar: React.FC<SidebarProps> = ({
   };
 
   const displayedSessions = searchResults !== null ? searchResults : sessions;
+  const chatSessions = displayedSessions.filter(s => (s.mode || 'chat') !== 'code');
+  const codeSessions = displayedSessions.filter(s => s.mode === 'code');
+
+  const renderSessionRow = (s: Session, isCode: boolean) => {
+    const isActive = s.id === activeSessionId;
+    return (
+      <div
+        key={s.id}
+        onClick={() => onSelectSession(s.id)}
+        className={`group relative flex items-center justify-between px-2.5 py-1.5 rounded-lg cursor-pointer text-[12.5px] transition-colors ${
+          isActive
+            ? 'bg-white/[0.08] text-zinc-100 font-medium'
+            : 'text-zinc-400 hover:bg-white/[0.04] hover:text-zinc-200'
+        }`}
+      >
+        <div className="flex items-center gap-2 overflow-hidden pr-1 min-w-0">
+          {isCode ? (
+            <Code2 className={`w-3.5 h-3.5 shrink-0 ${isActive ? 'text-cyan-300' : 'text-cyan-500/80'}`} />
+          ) : (
+            <MessageSquare className={`w-3.5 h-3.5 shrink-0 ${isActive ? 'text-zinc-200' : 'text-zinc-500'}`} />
+          )}
+          <span className="truncate">{s.title}</span>
+          {isCode && s.project && (
+            <span className="text-[9.5px] px-1.5 py-0.2 rounded bg-cyan-500/10 border border-cyan-500/20 text-cyan-300/90 font-mono truncate max-w-[70px] shrink-0">
+              {s.project}
+            </span>
+          )}
+        </div>
+
+        <div className="flex items-center gap-0.5 shrink-0">
+          <button
+            type="button"
+            onClick={(e) => handleAiTitle(s.id, e)}
+            disabled={generatingTitleId === s.id}
+            className="opacity-70 md:opacity-0 group-hover:opacity-100 p-1 text-zinc-500 hover:text-zinc-100 transition-opacity rounded hover:bg-white/[0.08]"
+            title={generatingTitleId === s.id ? t('generating_title', 'AI 正在發想標題...') : t('ai_generate_title', 'AI 發想標題')}
+          >
+            <Sparkles className={`w-3.5 h-3.5 ${generatingTitleId === s.id ? 'animate-spin' : ''}`} />
+          </button>
+          <button
+            type="button"
+            onClick={(e) => onDeleteSession(s.id, e)}
+            className="opacity-70 md:opacity-0 group-hover:opacity-100 p-1 text-zinc-500 hover:text-red-400 transition-opacity rounded hover:bg-white/[0.08] shrink-0"
+            title={t('delete_session', '刪除會話')}
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      </div>
+    );
+  };
 
   return (
     <>
@@ -221,7 +274,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           {/* Primary Action: New Conversation */}
           <div className="px-2.5 pb-2">
             <button
-              onClick={onNewSession}
+              onClick={() => onNewSession()}
               className="w-full px-3 py-2 rounded-lg bg-[#1A1A1E] hover:bg-[#222227] border border-white/[0.09] text-[13px] font-medium text-zinc-100 flex items-center gap-2 transition-colors active:scale-[0.99]"
               title={t('new_session', '開啟新對話')}
             >
@@ -546,45 +599,75 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     {searchQuery ? t('no_search_results', '未找到符合的會話') : t('no_history', '尚無歷史會話紀錄')}
                   </div>
                 ) : (
-                  displayedSessions.map((s) => {
-                    const isActive = s.id === activeSessionId;
-                    return (
-                      <div
-                        key={s.id}
-                        onClick={() => onSelectSession(s.id)}
-                        className={`group relative flex items-center justify-between px-2.5 py-2 rounded-lg cursor-pointer text-[13px] transition-colors ${
-                          isActive
-                            ? 'bg-white/[0.08] text-zinc-100 font-medium'
-                            : 'text-zinc-400 hover:bg-white/[0.04] hover:text-zinc-200'
-                        }`}
-                      >
-                        <div className="flex items-center gap-2 overflow-hidden pr-1">
-                          <MessageSquare className={`w-3.5 h-3.5 shrink-0 ${isActive ? 'text-zinc-200' : 'text-zinc-500'}`} />
-                          <span className="truncate">{s.title}</span>
-                        </div>
-
-                        <div className="flex items-center gap-0.5 shrink-0">
-                          <button
-                            type="button"
-                            onClick={(e) => handleAiTitle(s.id, e)}
-                            disabled={generatingTitleId === s.id}
-                            className="opacity-70 md:opacity-0 group-hover:opacity-100 p-1 text-zinc-500 hover:text-zinc-100 transition-opacity rounded hover:bg-white/[0.08]"
-                            title={generatingTitleId === s.id ? t('generating_title', 'AI 正在發想標題...') : t('ai_generate_title', 'AI 發想標題')}
-                          >
-                            <Sparkles className={`w-3.5 h-3.5 ${generatingTitleId === s.id ? 'animate-spin' : ''}`} />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={(e) => onDeleteSession(s.id, e)}
-                            className="opacity-70 md:opacity-0 group-hover:opacity-100 p-1 text-zinc-500 hover:text-red-400 transition-opacity rounded hover:bg-white/[0.08] shrink-0"
-                            title={t('delete_session', '刪除會話')}
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
+                  <div className="space-y-2.5">
+                    {/* Chat Sessions Group */}
+                    <div>
+                      <div className="flex items-center justify-between px-1.5 py-1">
+                        <button
+                          type="button"
+                          onClick={() => setIsChatGroupOpen(v => !v)}
+                          className="flex items-center gap-1.5 text-[11px] font-medium text-zinc-400 hover:text-zinc-200 transition-colors"
+                        >
+                          <MessageSquare className="w-3 h-3 text-zinc-400" />
+                          <span>{t('sessions_chat_tab', '一般對話')} ({chatSessions.length})</span>
+                          <ChevronDown className={`w-3 h-3 transition-transform ${isChatGroupOpen ? '' : '-rotate-90'}`} />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onNewSession('chat')}
+                          className="p-0.5 rounded text-zinc-500 hover:text-zinc-200 hover:bg-white/[0.06]"
+                          title={t('new_session', '開啟新對話')}
+                        >
+                          <Plus className="w-3 h-3" />
+                        </button>
                       </div>
-                    );
-                  })
+                      {isChatGroupOpen && (
+                        <div className="space-y-0.5">
+                          {chatSessions.length === 0 ? (
+                            <div className="px-2.5 py-2 text-[11px] text-zinc-600">
+                              {t('sessions_chat_empty', '尚無一般對話紀錄')}
+                            </div>
+                          ) : (
+                            chatSessions.map(s => renderSessionRow(s, false))
+                          )}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Code Sessions Group */}
+                    <div className="pt-1.5 border-t border-white/[0.06]">
+                      <div className="flex items-center justify-between px-1.5 py-1">
+                        <button
+                          type="button"
+                          onClick={() => setIsCodeGroupOpen(v => !v)}
+                          className="flex items-center gap-1.5 text-[11px] font-medium text-cyan-300/90 hover:text-cyan-200 transition-colors"
+                        >
+                          <Code2 className="w-3 h-3 text-cyan-400" />
+                          <span>{t('sessions_code_tab', 'Code 對話')} ({codeSessions.length})</span>
+                          <ChevronDown className={`w-3 h-3 transition-transform ${isCodeGroupOpen ? '' : '-rotate-90'}`} />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onNewSession('code')}
+                          className="p-0.5 rounded text-zinc-500 hover:text-cyan-200 hover:bg-white/[0.06]"
+                          title={t('new_code_session', '開啟 Code 對話')}
+                        >
+                          <Plus className="w-3 h-3" />
+                        </button>
+                      </div>
+                      {isCodeGroupOpen && (
+                        <div className="space-y-0.5">
+                          {codeSessions.length === 0 ? (
+                            <div className="px-2.5 py-2 text-[11px] text-zinc-600">
+                              {t('sessions_code_empty', '尚無 Code 對話紀錄')}
+                            </div>
+                          ) : (
+                            codeSessions.map(s => renderSessionRow(s, true))
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  </div>
                 )}
               </>
             ) : (

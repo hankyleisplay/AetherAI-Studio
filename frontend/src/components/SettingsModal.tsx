@@ -35,6 +35,7 @@ import {
 } from 'lucide-react';
 import { ModelConfig, ToolDefinition, HardwareCheckResult, HardwareIssue, CodeToolInfo } from '../types';
 import { useI18n } from '../i18n/I18nContext';
+import { CustomSelect } from './CustomSelect';
 
 interface SettingsModalProps {
   isOpen: boolean;
@@ -689,22 +690,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   <span className="text-[11px] text-slate-400 block mb-1">
                     {t('detected_models_select', '從已探測的可用模型中快速選擇')} ({testResult.models.length})
                   </span>
-                  <select
+                  <CustomSelect
                     value={formData.model}
-                    onChange={(e) => setFormData({ ...formData, model: e.target.value })}
-                    className="w-full px-3.5 py-2.5 rounded-xl glass-input text-xs font-mono text-zinc-100 bg-[#141416] cursor-pointer"
-                  >
-                    {!testResult.models.includes(formData.model) && formData.model && (
-                      <option value={formData.model} className="bg-[#141416] text-zinc-100">
-                        {formData.model}
-                      </option>
-                    )}
-                    {testResult.models.map((m) => (
-                      <option key={m} value={m} className="bg-[#141416] text-zinc-100">
-                        {m}
-                      </option>
-                    ))}
-                  </select>
+                    onChange={(val) => setFormData({ ...formData, model: val })}
+                    className="font-mono"
+                    options={Array.from(new Set(formData.model && !testResult.models.includes(formData.model)
+                      ? [formData.model, ...testResult.models]
+                      : testResult.models
+                    )).map((m) => ({ value: m, label: m }))}
+                  />
                 </div>
               )}
 

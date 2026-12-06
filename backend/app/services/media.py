@@ -27,7 +27,7 @@ from backend.app.config import settings
 from backend.app.storage.database import db
 
 IMAGE_PROVIDERS = ["pollinations", "openai", "gemini", "sd_webui"]
-VIDEO_PROVIDERS = ["gemini_veo", "openai_sora"]
+VIDEO_PROVIDERS = ["gemini_veo", "openai_sora", "none"]
 
 DEFAULT_CONFIG: Dict[str, Any] = {
     "image_provider": "pollinations",
@@ -334,6 +334,8 @@ def start_video(prompt: str, provider: Optional[str] = None, aspect: str = "16:9
         raise MediaError("Prompt is empty.")
     cfg = get_config()
     provider = provider or cfg["video_provider"]
+    if provider == "none":
+        raise MediaError("Video generation is disabled in Media Studio settings.")
     if provider not in VIDEO_PROVIDERS:
         raise MediaError(f"Unknown video provider '{provider}'.")
     # Fail fast on a missing key instead of creating a job that can only fail

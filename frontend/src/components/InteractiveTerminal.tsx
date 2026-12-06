@@ -198,7 +198,7 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
   pendingCommand,
   onPendingCommandConsumed,
 }) => {
-  const { t } = useI18n();
+  const { t, currentLang } = useI18n();
   const [persistedHistory, setPersistedHistory] = useState<string[]>(() => loadPersistedHistory());
   const [tabs, setTabs] = useState<ShellTab[]>([
     {
@@ -302,15 +302,16 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
     }
   }, [isOpen, activeProject, activeTabId]);
 
-  // Stream live Ollama runtime logs whenever Ollama tab is open (or panel is open to show status dot)
+  // Stream live Ollama runtime logs whenever panel is open, localized to currentLang without duplicating history
   useEffect(() => {
     if (!isOpen) return;
     const ctrl = new AbortController();
     let mounted = true;
+    setOllamaLogs([]);
 
     (async () => {
       try {
-        const res = await fetch('/api/ollama/logs/stream', { signal: ctrl.signal });
+        const res = await fetch(`/api/ollama/logs/stream?lang=${encodeURIComponent(currentLang)}`, { signal: ctrl.signal });
         if (!res.ok || !res.body) return;
         const reader = res.body.getReader();
         const decoder = new TextDecoder('utf-8');
@@ -356,7 +357,7 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
       mounted = false;
       ctrl.abort();
     };
-  }, [isOpen]);
+  }, [isOpen, currentLang]);
 
   useEffect(() => {
     if (isOpen && activeTabId !== 'ollama') {
@@ -1109,7 +1110,7 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
                   Aether PowerShell · {ctx?.shell_version ? `${ctx.shell} ${ctx.shell_version}` : activeShellTab?.shellName || 'pwsh'}
                 </span>
                 <span className="text-[10.5px] text-zinc-600">
-                  Tab 補全 · → 採用建議 · Ctrl+L 清除
+                  {t('term_hints', 'Tab 補全 · → 採用建議 · Ctrl+L 清除')}
                 </span>
               </div>
 
@@ -1235,8 +1236,8 @@ export const InteractiveTerminal: React.FC<InteractiveTerminalProps> = ({
                     className="mt-2 rounded-lg bg-[#141418] border border-white/[0.12] shadow-[0_12px_32px_rgba(0,0,0,0.65)] overflow-hidden"
                   >
                     <div className="px-2.5 py-1 border-b border-white/[0.06] flex items-center justify-between text-[10px] text-zinc-500 select-none">
-                      <span>Tab 補全建議 ({completionState.items.length})</span>
-                      <span>Tab / ↑↓ 切換 · Enter 填入 · Esc 關閉</span>
+                      <span>{t('term_tab_suggestions', 'Tab 補全建議 ({count})', { count: completionState.items.length })}</span>
+                      <span>{t('term_tab_controls', 'Tab / ↑↓ 切換 · Enter 填入 · Esc 關閉')}</span>
                     </div>
                     <div className="max-h-44 overflow-y-auto divide-y divide-white/[0.03]">
                       {completionState.items.map((item, idx) => {

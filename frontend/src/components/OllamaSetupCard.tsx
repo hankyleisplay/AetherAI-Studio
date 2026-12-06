@@ -42,7 +42,7 @@ export const OllamaSetupCard: React.FC<OllamaSetupCardProps> = ({
   onOpenLogs,
   onDismiss
 }) => {
-  const { t } = useI18n();
+  const { t, currentLang } = useI18n();
   const pulling = Boolean(pull && !pull.error);
   const [liveLines, setLiveLines] = useState<string[]>([]);
   const logBoxRef = useRef<HTMLDivElement>(null);
@@ -55,6 +55,7 @@ export const OllamaSetupCard: React.FC<OllamaSetupCardProps> = ({
     const ctrl = new AbortController();
     let active = true;
     let delayedTimer: number | null = null;
+    setLiveLines([]);
 
     const triggerRecheck = () => {
       const now = Date.now();
@@ -65,7 +66,7 @@ export const OllamaSetupCard: React.FC<OllamaSetupCardProps> = ({
 
     (async () => {
       try {
-        const res = await fetch('/api/ollama/logs/stream', { signal: ctrl.signal });
+        const res = await fetch(`/api/ollama/logs/stream?lang=${encodeURIComponent(currentLang)}`, { signal: ctrl.signal });
         if (!res.ok || !res.body) return;
         const reader = res.body.getReader();
         const dec = new TextDecoder('utf-8');
@@ -97,6 +98,8 @@ export const OllamaSetupCard: React.FC<OllamaSetupCardProps> = ({
               } else if (parsed.text) {
                 setLiveLines((prev) => [...prev.slice(-30), parsed.text]);
                 if (
+                  parsed.key === 'warmup_done' ||
+                  parsed.key === 'ready' ||
                   String(parsed.text).includes('預熱完成') ||
                   String(parsed.text).includes('已就緒於')
                 ) {
@@ -117,7 +120,7 @@ export const OllamaSetupCard: React.FC<OllamaSetupCardProps> = ({
       if (delayedTimer) window.clearTimeout(delayedTimer);
       ctrl.abort();
     };
-  }, [isBooting]);
+  }, [isBooting, currentLang]);
 
   useEffect(() => {
     if (logBoxRef.current) {
@@ -205,7 +208,11 @@ export const OllamaSetupCard: React.FC<OllamaSetupCardProps> = ({
     );
   }
 
-  if (setup.status === 'failed' || setup.status === 'remote' || setup.status === 'disabled') {
+  if (setup.status === 'disabled') {
+    return null;
+  }
+
+  if (setup.status === 'failed' || setup.status === 'remote') {
     return (
       <div className="bg-[#141416] border border-amber-400/30 rounded-xl p-4 animate-in fade-in">
         <div className="flex items-start gap-3">

@@ -154,6 +154,200 @@ def stop_all_background_processes() -> int:
     return stopped
 
 
+def _infer_port_from_text(command: str, lines: List[str]) -> Optional[int]:
+    for text in ("\n".join(lines[-20:]), command):
+        m = re.search(r"(?:127\.0\.0\.1|localhost|0\.0\.0\.0):(\d{2,5})", text or "")
+        if m:
+            try:
+                p = int(m.group(1))
+                if 1 <= p <= 65535:
+                    return p
+            except ValueError:
+                pass
+        m2 = re.search(r"(?:--port|-p)\s+(\d{2,5})|http\.server\s+(\d{2,5})", text or "")
+        if m2:
+            raw = m2.group(1) or m2.group(2)
+            if raw:
+                try:
+                    p = int(raw)
+                    if 1 <= p <= 65535:
+                        return p
+                except ValueError:
+                    pass
+    return None
+
+
+def start_managed_background_process(
+    command: str,
+    cwd: Path,
+    wait_for_port: Optional[int] = None,
+    wait_seconds: float = 2.5,
+    name: str = "",
+    started_by: str = "user",
+    root_dir: Optional[Path] = None,
+) -> Dict[str, Any]:
+    """Start a tracked background process (shared by the Agent and the UI Services panel)."""
+    cmd_str = (command or "").strip()
+    if not cmd_str:
+        raise ValueError("command is required")
+    workdir = Path(cwd).resolve()
+    env = child_process_env(project_dir=root_dir or workdir, CI="1", GIT_PAGER="cat", PAGER="cat", NO_COLOR="1", FORCE_COLOR="0")
+    proc = subprocess.Popen(
+        _shell_command(cmd_str),
+        cwd=str(workdir),
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        stdin=subprocess.DEVNULL,
+        env=env,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+    )
+    buf: deque = deque(maxlen=500)
+    buf_lock = threading.Lock()
+
+    def _pump():
+        if not proc.stdout:
+            return
+        try:
+            for raw_ln in iter(proc.stdout.readline, b""):
+                if not raw_ln:
+                    break
+                clean = re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", _decode(raw_ln)).rstrip("\r\n")
+                with buf_lock:
+                    buf.append(clean)
+        except Exception:
+            pass
+
+    threading.Thread(target=_pump, daemon=True).start()
+    tid = f"bg_{uuid.uuid4().hex[:8]}"
+    rel_cwd = "."
+    if root_dir:
+        try:
+            rel_cwd = workdir.relative_to(Path(root_dir).resolve()).as_posix() or "."
+        except ValueError:
+            rel_cwd = str(workdir)
+
+    with _BG_LOCK:
+        _BG_TASKS[tid] = {
+            "id": tid,
+            "name": (name or cmd_str.split()[0])[:60],
+            "proc": proc,
+            "command": cmd_str,
+            "cwd": rel_cwd,
+            "cwd_abs": str(workdir),
+            "root_abs": str(Path(root_dir or workdir).resolve()),
+            "port": int(wait_for_port) if wait_for_port else None,
+            "started_by": started_by or "user",
+            "started_at": time.time(),
+            "lines": buf,
+            "lock": buf_lock,
+        }
+
+    budget = min(max(float(wait_seconds if wait_seconds is not None else 2.5), 0.2), 15.0)
+    deadline = time.monotonic() + budget
+    port_ready = False
+    while time.monotonic() < deadline:
+        if proc.poll() is not None:
+            break
+        if wait_for_port and _is_port_open(int(wait_for_port)):
+            port_ready = True
+            break
+        time.sleep(0.15)
+
+    running = proc.poll() is None
+    with buf_lock:
+        lines_list = list(buf)
+    detected_port = wait_for_port or _infer_port_from_text(cmd_str, lines_list)
+    if detected_port:
+        with _BG_LOCK:
+            if tid in _BG_TASKS and not _BG_TASKS[tid].get("port"):
+                _BG_TASKS[tid]["port"] = detected_port
+
+    return {
+        "task_id": tid,
+        "name": _BG_TASKS.get(tid, {}).get("name") or tid,
+        "command": cmd_str,
+        "cwd": rel_cwd,
+        "pid": proc.pid,
+        "port": detected_port,
+        "url": f"http://127.0.0.1:{detected_port}" if detected_port else None,
+        "port_ready": port_ready,
+        "running": running,
+        "exit_code": proc.returncode,
+        "started_by": started_by or "user",
+        "recent_lines": lines_list,
+    }
+
+
+def list_background_processes(project_root: Optional[Path] = None) -> List[Dict[str, Any]]:
+    """List tracked background processes, optionally scoped to `project_root`."""
+    root_resolved = str(Path(project_root).resolve()).lower() if project_root else None
+    with _BG_LOCK:
+        items = list(_BG_TASKS.values())
+    out: List[Dict[str, Any]] = []
+    now = time.time()
+    for item in items:
+        if root_resolved and str(item.get("root_abs", "")).lower() != root_resolved:
+            continue
+        p = item["proc"]
+        rc = p.poll()
+        with item["lock"]:
+            lines_list = list(item["lines"])
+        port = item.get("port") or _infer_port_from_text(item.get("command", ""), lines_list)
+        if port and not item.get("port"):
+            item["port"] = port
+        out.append({
+            "task_id": item["id"],
+            "name": item.get("name") or item["id"],
+            "command": item["command"],
+            "cwd": item["cwd"],
+            "pid": p.pid,
+            "port": port,
+            "url": f"http://127.0.0.1:{port}" if port else None,
+            "running": rc is None,
+            "exit_code": rc,
+            "uptime_s": round(now - item["started_at"], 1),
+            "started_by": item.get("started_by", "agent"),
+            "log_count": len(lines_list),
+        })
+    return out
+
+
+def get_background_process_logs(task_id: str, tail_lines: int = 80) -> Dict[str, Any]:
+    with _BG_LOCK:
+        item = _BG_TASKS.get(task_id)
+    if not item:
+        raise KeyError(f"Background task '{task_id}' not found.")
+    p = item["proc"]
+    rc = p.poll()
+    cap = max(1, min(int(tail_lines or 80), 300))
+    with item["lock"]:
+        lines = list(item["lines"])[-cap:]
+    return {
+        "task_id": item["id"],
+        "name": item.get("name") or item["id"],
+        "pid": p.pid,
+        "running": rc is None,
+        "exit_code": rc,
+        "port": item.get("port"),
+        "url": f"http://127.0.0.1:{item['port']}" if item.get("port") else None,
+        "lines": lines,
+    }
+
+
+def stop_managed_background_process(task_id: str) -> Dict[str, Any]:
+    if task_id == "all":
+        n = stop_all_background_processes()
+        return {"status": "ok", "stopped": n, "task_id": "all"}
+    with _BG_LOCK:
+        item = _BG_TASKS.pop(task_id, None)
+    if not item:
+        raise KeyError(f"Background task '{task_id}' not found.")
+    p = item["proc"]
+    if p.poll() is None:
+        _kill_tree(p.pid)
+    return {"status": "ok", "stopped": 1, "task_id": task_id, "pid": p.pid}
+
+
 atexit.register(stop_all_background_processes)
 
 
@@ -582,110 +776,55 @@ class CodingToolset:
                 if not cmd_str:
                     return ToolResult(False, "action='start' requires 'command'.")
                 workdir = self._resolve(cwd)
-                env = child_process_env(CI="1", GIT_PAGER="cat", PAGER="cat", NO_COLOR="1", FORCE_COLOR="0")
-                proc = subprocess.Popen(
-                    _shell_command(cmd_str),
-                    cwd=str(workdir),
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.STDOUT,
-                    stdin=subprocess.DEVNULL,
-                    env=env,
-                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                info = start_managed_background_process(
+                    command=cmd_str,
+                    cwd=workdir,
+                    wait_for_port=wait_for_port,
+                    wait_seconds=wait_seconds,
+                    started_by="agent",
+                    root_dir=self.root,
                 )
-                buf: deque = deque(maxlen=500)
-                buf_lock = threading.Lock()
-
-                def _pump():
-                    if not proc.stdout:
-                        return
-                    try:
-                        for raw_ln in iter(proc.stdout.readline, b""):
-                            if not raw_ln:
-                                break
-                            clean = re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", _decode(raw_ln)).rstrip("\r\n")
-                            with buf_lock:
-                                buf.append(clean)
-                    except Exception:
-                        pass
-
-                threading.Thread(target=_pump, daemon=True).start()
-                tid = f"bg_{uuid.uuid4().hex[:8]}"
-                with _BG_LOCK:
-                    _BG_TASKS[tid] = {
-                        "id": tid,
-                        "proc": proc,
-                        "command": cmd_str,
-                        "cwd": self._rel(workdir),
-                        "started_at": time.time(),
-                        "lines": buf,
-                        "lock": buf_lock,
-                    }
-
-                budget = min(max(float(wait_seconds if wait_seconds is not None else 2.5), 0.2), 15.0)
-                deadline = time.monotonic() + budget
-                port_ready = False
-                while time.monotonic() < deadline:
-                    if proc.poll() is not None:
-                        break
-                    if wait_for_port and _is_port_open(int(wait_for_port)):
-                        port_ready = True
-                        break
-                    time.sleep(0.15)
-
-                running = proc.poll() is None
-                with buf_lock:
-                    recent = "\n".join(list(buf)[-max(10, int(tail_lines or 60)):])
+                recent = "\n".join((info.get("recent_lines") or [])[-max(10, int(tail_lines or 60)):])
                 status_line = (
-                    f"Started background task `{tid}` (pid={proc.pid}, running={running}"
-                    + (f", port {wait_for_port} ready={port_ready}" if wait_for_port else "")
+                    f"Started background task `{info['task_id']}` (pid={info['pid']}, running={info['running']}"
+                    + (f", port {info['port']} ready={info['port_ready']}" if info.get("port") else "")
                     + ")."
                 )
-                ok = running or proc.returncode == 0
+                ok = bool(info["running"] or info["exit_code"] == 0)
                 out_text = status_line + (f"\n\nInitial output:\n{truncate_middle(recent, 6000)}" if recent else "")
                 return ToolResult(ok, out_text, {"kind": "action", "text": status_line})
 
             if act == "list":
-                with _BG_LOCK:
-                    rows = list(_BG_TASKS.values())
+                rows = list_background_processes(self.root)
                 if not rows:
                     return ToolResult(True, "No tracked background processes.")
                 lines = []
                 for r in rows:
-                    p = r["proc"]
-                    rc = p.poll()
-                    st = "running" if rc is None else f"exited({rc})"
-                    elapsed = round(time.time() - r["started_at"], 1)
-                    lines.append(f"- {r['id']} | pid={p.pid} | {st} | {elapsed}s | {r['command']}")
+                    st = "running" if r["running"] else f"exited({r['exit_code']})"
+                    port_txt = f" | :{r['port']}" if r.get("port") else ""
+                    lines.append(f"- {r['task_id']} ({r['started_by']}) | pid={r['pid']}{port_txt} | {st} | {r['uptime_s']}s | {r['command']}")
                 return ToolResult(True, "\n".join(lines))
 
             if act == "logs":
                 if not task_id:
                     return ToolResult(False, "action='logs' requires 'task_id'.")
-                with _BG_LOCK:
-                    item = _BG_TASKS.get(task_id)
-                if not item:
-                    return ToolResult(False, f"Background task '{task_id}' not found.")
-                p = item["proc"]
-                rc = p.poll()
-                st = "running" if rc is None else f"exited({rc})"
-                with item["lock"]:
-                    lines = list(item["lines"])[-max(1, min(int(tail_lines or 60), 300)):]
-                return ToolResult(True, f"[{item['id']} pid={p.pid} {st}]\n" + ("\n".join(lines) or "(no logs yet)"))
+                try:
+                    res = get_background_process_logs(task_id, tail_lines=tail_lines)
+                except KeyError as e:
+                    return ToolResult(False, str(e))
+                st = "running" if res["running"] else f"exited({res['exit_code']})"
+                return ToolResult(True, f"[{res['task_id']} pid={res['pid']} {st}]\n" + ("\n".join(res["lines"]) or "(no logs yet)"))
 
             if act == "stop":
                 if not task_id:
                     return ToolResult(False, "action='stop' requires 'task_id' (or 'all').")
+                try:
+                    res = stop_managed_background_process(task_id)
+                except KeyError as e:
+                    return ToolResult(False, str(e))
                 if task_id == "all":
-                    n = stop_all_background_processes()
-                    return ToolResult(True, f"Stopped {n} background process(es).")
-                with _BG_LOCK:
-                    item = _BG_TASKS.pop(task_id, None)
-                if not item:
-                    return ToolResult(False, f"Background task '{task_id}' not found.")
-                p = item["proc"]
-                if p.poll() is None:
-                    _kill_tree(p.pid)
-                return ToolResult(True, f"Stopped background task `{task_id}` (pid={p.pid}).")
+                    return ToolResult(True, f"Stopped {res['stopped']} background process(es).")
+                return ToolResult(True, f"Stopped background task `{task_id}` (pid={res['pid']}).")
 
             return ToolResult(False, f"Unknown background_process action '{action}'. Use start, logs, list, or stop.")
 
@@ -700,7 +839,6 @@ class CodingToolset:
            ["todos"])
         def todo_write(todos: Any) -> ToolResult:
             if isinstance(todos, str):
-                import json
                 try:
                     todos = json.loads(todos)
                 except Exception:
@@ -708,8 +846,19 @@ class CodingToolset:
             clean = []
             for item in todos or []:
                 if isinstance(item, dict) and item.get("content"):
-                    status = item.get("status") if item.get("status") in ("pending", "in_progress", "completed") else "pending"
+                    raw_st = str(item.get("status") or "").strip().lower().replace("-", "_")
+                    if raw_st in ("completed", "done", "finished", "complete", "ok"):
+                        status = "completed"
+                    elif raw_st in ("in_progress", "doing", "active", "working", "running"):
+                        status = "in_progress"
+                    else:
+                        status = "pending"
                     clean.append({"content": str(item["content"])[:200], "status": status})
+            if clean and not any(t["status"] == "in_progress" for t in clean):
+                for t in clean:
+                    if t["status"] == "pending":
+                        t["status"] = "in_progress"
+                        break
             self.state["todos"] = clean
             done = sum(1 for t in clean if t["status"] == "completed")
             listing = "\n".join(f"[{'x' if t['status'] == 'completed' else '>' if t['status'] == 'in_progress' else ' '}] {t['content']}" for t in clean)
@@ -985,6 +1134,64 @@ class CodingToolset:
             if res.get("screenshot"):
                 lines.append(f"Screenshot: {self._rel(Path(res['screenshot']))}")
             return ToolResult(bool(res.get("ok")), truncate_middle("\n".join(lines)), {"kind": "action", "text": lines[0]})
+
+        @R("db_list",
+           "List all SQLite database files (.db / .sqlite / .sqlite3) in this project (shared with the user's Studio Database panel).",
+           {}, [])
+        def db_list() -> ToolResult:
+            from backend.app.services import project_db
+            dbs = project_db.list_databases(self.root)
+            if not dbs:
+                return ToolResult(True, "No SQLite database files found in this project.")
+            lines = [f"- {d['path']} ({d['table_count']} table(s), {d['size']} bytes)" for d in dbs]
+            return ToolResult(True, "\n".join(lines))
+
+        @R("db_create",
+           "Create a SQLite database file in the project (and optionally run initial CREATE TABLE SQL). Visible immediately in the user's Services -> Database UI.",
+           {"name": {"type": "string", "description": "Relative database file name/path (e.g. 'data/app.db')."},
+            "init_sql": {"type": "string", "description": "Optional SQL schema statements to run on creation."}},
+           ["name"], mutating=True)
+        def db_create(name: str, init_sql: str = "") -> ToolResult:
+            from backend.app.services import project_db
+            info = project_db.create_database(self.root, name, init_sql=init_sql or "")
+            tbl_names = ", ".join(t["name"] for t in info.get("tables") or []) or "none"
+            summary = f"Created database `{info['path']}` (tables: {tbl_names})."
+            return ToolResult(True, summary, {"kind": "action", "text": summary})
+
+        @R("db_inspect",
+           "Inspect tables, columns, and row counts of a project SQLite database.",
+           {"path": {"type": "string", "description": "Relative path to the SQLite database file."}},
+           ["path"])
+        def db_inspect(path: str) -> ToolResult:
+            from backend.app.services import project_db
+            info = project_db.inspect_database(self.root, path)
+            lines = [f"Database `{info['path']}` ({info['size']} bytes):"]
+            if not info["tables"]:
+                lines.append("  (no tables)")
+            for tbl in info["tables"]:
+                cols = ", ".join(
+                    f"{c['name']} {c['type'] or 'ANY'}{' PK' if c['pk'] else ''}" for c in tbl["columns"]
+                )
+                lines.append(f"- {tbl['name']} ({tbl['row_count']} rows): {cols}")
+            return ToolResult(True, "\n".join(lines))
+
+        @R("db_query",
+           "Run an SQL statement (SELECT, INSERT, UPDATE, CREATE TABLE, etc.) against a project SQLite database.",
+           {"path": {"type": "string", "description": "Relative path to the SQLite database file."},
+            "sql": {"type": "string", "description": "SQL query or DDL/DML statement to execute."},
+            "max_rows": {"type": "integer", "description": "Maximum rows to return for SELECT (default 100)."}},
+           ["path", "sql"], mutating=True)
+        def db_query(path: str, sql: str, max_rows: int = 100) -> ToolResult:
+            from backend.app.services import project_db
+            res = project_db.query_database(self.root, path, sql, max_rows=max_rows)
+            if res["columns"]:
+                header = " | ".join(res["columns"])
+                rows_txt = "\n".join(" | ".join(str(c) for c in row) for row in res["rows"])
+                more = "\n... (truncated)" if res["truncated"] else ""
+                out = f"{res['path']} ({res['row_count']} row(s), {res['duration_ms']}ms)\n{header}\n{rows_txt}{more}"
+            else:
+                out = f"{res['path']} executed ({res['rows_affected']} row(s) affected, {res['duration_ms']}ms)."
+            return ToolResult(True, truncate_middle(out), {"kind": "action", "text": out.splitlines()[0]})
 
         @R("web_fetch",
            "Fetch a web page (documentation, an API reference, a GitHub file) and return its readable text.",

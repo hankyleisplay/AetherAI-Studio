@@ -16,6 +16,7 @@ import {
 import { MediaConfig, MediaItem } from '../types';
 import { useI18n } from '../i18n/I18nContext';
 import { copyText } from '../utils/clipboard';
+import { CustomSelect } from './CustomSelect';
 
 interface MediaStudioModalProps {
   isOpen: boolean;
@@ -252,11 +253,21 @@ export const MediaStudioModal: React.FC<MediaStudioModalProps> = ({ isOpen, onCl
                 <input value={negative} onChange={e => setNegative(e.target.value)} placeholder={t('media_negative_prompt', '負面提示詞（不想出現的內容，選填）')} className={input} />
               )}
               <div className="flex flex-wrap items-center gap-2">
-                <select value={provider} onChange={e => setProvider(e.target.value)} className="px-2.5 py-2 rounded-xl glass-input text-xs text-slate-100">
-                  {providers.map(p => (
-                    <option key={p} value={p}>{providerLabel(p)}{needsKey(p) ? ` (${t('media_needs_key', '需 API Key')})` : ''}</option>
-                  ))}
-                </select>
+                {tab === 'video' && provider === 'none' ? (
+                  <div className="px-3 py-1.5 rounded-xl bg-white/[0.04] border border-white/[0.08] text-xs text-zinc-400">
+                    {t('media_video_disabled_hint', '目前在設定中已停用影片服務，請切換至「設定」分頁選擇影片服務。')}
+                  </div>
+                ) : (
+                  <CustomSelect
+                    value={provider}
+                    onChange={setProvider}
+                    className="min-w-[210px]"
+                    options={(tab === 'video' ? providers.filter(p => p !== 'none') : providers).map(p => ({
+                      value: p,
+                      label: `${providerLabel(p)}${needsKey(p) ? ` (${t('media_needs_key', '需 API Key')})` : ''}`,
+                    }))}
+                  />
+                )}
                 <div className="flex p-0.5 rounded-xl bg-black/25 border border-white/10">
                   {(tab === 'video' ? VIDEO_ASPECTS : IMAGE_ASPECTS).map(a => (
                     <button key={a} type="button" onClick={() => setAspect(a)} className={`px-2 py-1 rounded-lg text-[11px] font-mono ${aspect === a ? 'bg-fuchsia-500/25 text-fuchsia-100' : 'text-slate-400 hover:text-slate-200'}`}>
@@ -264,15 +275,21 @@ export const MediaStudioModal: React.FC<MediaStudioModalProps> = ({ isOpen, onCl
                     </button>
                   ))}
                 </div>
-                {tab === 'video' && (
-                  <select value={seconds} onChange={e => setSeconds(parseInt(e.target.value))} className="px-2.5 py-2 rounded-xl glass-input text-xs text-slate-100">
-                    {[4, 8, 12].map(s => <option key={s} value={s}>{t('media_seconds', '{n} 秒', { n: s })}</option>)}
-                  </select>
+                {tab === 'video' && provider !== 'none' && (
+                  <CustomSelect
+                    value={String(seconds)}
+                    onChange={v => setSeconds(parseInt(v, 10))}
+                    className="w-24"
+                    options={[4, 8, 12].map(s => ({
+                      value: String(s),
+                      label: t('media_seconds', '{n} 秒', { n: s }),
+                    }))}
+                  />
                 )}
                 <button
                   type="button"
                   onClick={generate}
-                  disabled={busy || !prompt.trim()}
+                  disabled={busy || !prompt.trim() || (tab === 'video' && provider === 'none')}
                   className="ml-auto px-4 py-2 rounded-xl bg-fuchsia-500/25 hover:bg-fuchsia-500/35 border border-fuchsia-400/40 text-fuchsia-100 text-xs font-semibold flex items-center gap-1.5 disabled:opacity-50"
                 >
                   {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
@@ -312,51 +329,134 @@ export const MediaStudioModal: React.FC<MediaStudioModalProps> = ({ isOpen, onCl
             )
           )}
 
-          {tab === 'settings' && config && (
-            <div className="space-y-4 text-xs">
-              <div className="grid sm:grid-cols-2 gap-3">
-                <label className="space-y-1">
-                  <span className="text-slate-300 font-semibold">{t('media_default_image_provider', '預設圖片服務')}</span>
-                  <select value={draft.image_provider} onChange={e => setDraft({ ...draft, image_provider: e.target.value })} className={input}>
-                    {(config.image_providers || []).map(p => <option key={p} value={p}>{providerLabel(p)}</option>)}
-                  </select>
-                </label>
-                <label className="space-y-1">
-                  <span className="text-slate-300 font-semibold">{t('media_default_video_provider', '預設影片服務')}</span>
-                  <select value={draft.video_provider} onChange={e => setDraft({ ...draft, video_provider: e.target.value })} className={input}>
-                    {(config.video_providers || []).map(p => <option key={p} value={p}>{providerLabel(p)}</option>)}
-                  </select>
-                </label>
-                <label className="space-y-1">
-                  <span className="text-slate-300 font-semibold">OpenAI API Key {config.has_openai_api_key && <Check className="inline w-3 h-3 text-emerald-400" />}</span>
-                  <input type="password" value={draft.openai_api_key || ''} onChange={e => setDraft({ ...draft, openai_api_key: e.target.value })}
-                    placeholder={config.has_openai_api_key ? t('media_key_saved', '已設定（留空則保留）') : 'sk-...'} className={input} />
-                </label>
-                <label className="space-y-1">
-                  <span className="text-slate-300 font-semibold">Gemini API Key {config.has_gemini_api_key && <Check className="inline w-3 h-3 text-emerald-400" />}</span>
-                  <input type="password" value={draft.gemini_api_key || ''} onChange={e => setDraft({ ...draft, gemini_api_key: e.target.value })}
-                    placeholder={config.has_gemini_api_key ? t('media_key_saved', '已設定（留空則保留）') : 'AIza...'} className={input} />
-                </label>
-                <label className="space-y-1 sm:col-span-2">
-                  <span className="text-slate-300 font-semibold">{t('media_sd_url', 'Stable Diffusion WebUI 位址（AUTOMATIC1111 / Forge，需加 --api 啟動）')}</span>
-                  <input value={draft.sd_base_url || ''} onChange={e => setDraft({ ...draft, sd_base_url: e.target.value })} className={input} />
-                </label>
-                {(['openai_image_model', 'gemini_image_model', 'veo_model', 'sora_model'] as const).map(k => (
-                  <label key={k} className="space-y-1">
-                    <span className="text-slate-300 font-semibold">{t(`media_${k}`, k)}</span>
-                    <input value={(draft[k] as string) || ''} onChange={e => setDraft({ ...draft, [k]: e.target.value })} className={`${input} font-mono`} />
-                  </label>
-                ))}
+          {tab === 'settings' && config && (() => {
+            const imgProv = draft.image_provider || config.image_provider || 'pollinations';
+            const vidProv = draft.video_provider || config.video_provider || 'gemini_veo';
+            const needsOpenAIKey = imgProv === 'openai' || vidProv === 'openai_sora';
+            const needsGeminiKey = imgProv === 'gemini' || vidProv === 'gemini_veo';
+            return (
+              <div className="space-y-4 text-xs">
+                <div className="grid sm:grid-cols-2 gap-3">
+                  <div className="space-y-1.5">
+                    <span className="text-slate-300 font-semibold block">{t('media_default_image_provider', '預設圖片服務')}</span>
+                    <CustomSelect
+                      value={imgProv}
+                      onChange={v => setDraft({ ...draft, image_provider: v })}
+                      options={(config.image_providers || []).map(p => ({ value: p, label: providerLabel(p) }))}
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <span className="text-slate-300 font-semibold block">{t('media_default_video_provider', '預設影片服務')}</span>
+                    <CustomSelect
+                      value={vidProv}
+                      onChange={v => setDraft({ ...draft, video_provider: v })}
+                      options={(config.video_providers || []).map(p => ({ value: p, label: providerLabel(p) }))}
+                    />
+                  </div>
+                </div>
+
+                {/* Contextual Image Settings */}
+                <div className="p-3.5 rounded-xl bg-white/[0.025] border border-white/[0.08] space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
+                      {t('media_image_section', '圖片服務設定')} · {providerLabel(imgProv)}
+                    </span>
+                    {imgProv === 'sd_webui' && (
+                      <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                        {t('media_local_no_key_badge', '本機執行 · 免雲端 Key')}
+                      </span>
+                    )}
+                    {imgProv === 'pollinations' && (
+                      <span className="text-[10px] px-2 py-0.5 rounded-full bg-cyan-500/15 text-cyan-300 border border-cyan-500/30">
+                        {t('media_free_no_key_badge', '免費 · 免 API Key')}
+                      </span>
+                    )}
+                  </div>
+
+                  {imgProv === 'sd_webui' && (
+                    <label className="space-y-1 block">
+                      <span className="text-slate-300 font-semibold">{t('media_sd_url', 'Stable Diffusion WebUI 位址（AUTOMATIC1111 / Forge，需加 --api 啟動）')}</span>
+                      <input value={draft.sd_base_url || ''} onChange={e => setDraft({ ...draft, sd_base_url: e.target.value })} className={input} />
+                      <p className="text-[11px] text-zinc-500 pt-1">
+                        {t('media_local_no_key_hint', '使用本機 Stable Diffusion WebUI 時完全無需填寫 OpenAI / Gemini API Key 或雲端模型。')}
+                      </p>
+                    </label>
+                  )}
+
+                  {imgProv === 'pollinations' && (
+                    <p className="text-[11px] text-zinc-400">
+                      {t('media_free_no_key_hint', 'Pollinations 服務無需設定任何 API Key 或模型名稱即可直接生成圖片。')}
+                    </p>
+                  )}
+
+                  {imgProv === 'openai' && (
+                    <label className="space-y-1 block">
+                      <span className="text-slate-300 font-semibold">{t('media_openai_image_model', 'OpenAI 圖片模型')}</span>
+                      <input value={draft.openai_image_model || ''} onChange={e => setDraft({ ...draft, openai_image_model: e.target.value })} className={`${input} font-mono`} />
+                    </label>
+                  )}
+
+                  {imgProv === 'gemini' && (
+                    <label className="space-y-1 block">
+                      <span className="text-slate-300 font-semibold">{t('media_gemini_image_model', 'Imagen 模型')}</span>
+                      <input value={draft.gemini_image_model || ''} onChange={e => setDraft({ ...draft, gemini_image_model: e.target.value })} className={`${input} font-mono`} />
+                    </label>
+                  )}
+                </div>
+
+                {/* Contextual Video Settings */}
+                {vidProv !== 'none' && (
+                  <div className="p-3.5 rounded-xl bg-white/[0.025] border border-white/[0.08] space-y-3">
+                    <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400 block">
+                      {t('media_video_section', '影片服務設定')} · {providerLabel(vidProv)}
+                    </span>
+                    {vidProv === 'gemini_veo' && (
+                      <label className="space-y-1 block">
+                        <span className="text-slate-300 font-semibold">{t('media_veo_model', 'Veo 模型')}</span>
+                        <input value={draft.veo_model || ''} onChange={e => setDraft({ ...draft, veo_model: e.target.value })} className={`${input} font-mono`} />
+                      </label>
+                    )}
+                    {vidProv === 'openai_sora' && (
+                      <label className="space-y-1 block">
+                        <span className="text-slate-300 font-semibold">{t('media_sora_model', 'Sora 模型')}</span>
+                        <input value={draft.sora_model || ''} onChange={e => setDraft({ ...draft, sora_model: e.target.value })} className={`${input} font-mono`} />
+                      </label>
+                    )}
+                  </div>
+                )}
+
+                {/* Conditional Cloud API Keys (hidden when neither selected service needs them) */}
+                {(needsOpenAIKey || needsGeminiKey) && (
+                  <div className="p-3.5 rounded-xl bg-white/[0.025] border border-white/[0.08] space-y-3">
+                    <div className="grid sm:grid-cols-2 gap-3">
+                      {needsOpenAIKey && (
+                        <label className="space-y-1">
+                          <span className="text-slate-300 font-semibold">OpenAI API Key {config.has_openai_api_key && <Check className="inline w-3 h-3 text-emerald-400" />}</span>
+                          <input type="password" value={draft.openai_api_key || ''} onChange={e => setDraft({ ...draft, openai_api_key: e.target.value })}
+                            placeholder={config.has_openai_api_key ? t('media_key_saved', '已設定（留空則保留）') : 'sk-...'} className={input} />
+                        </label>
+                      )}
+                      {needsGeminiKey && (
+                        <label className="space-y-1">
+                          <span className="text-slate-300 font-semibold">Gemini API Key {config.has_gemini_api_key && <Check className="inline w-3 h-3 text-emerald-400" />}</span>
+                          <input type="password" value={draft.gemini_api_key || ''} onChange={e => setDraft({ ...draft, gemini_api_key: e.target.value })}
+                            placeholder={config.has_gemini_api_key ? t('media_key_saved', '已設定（留空則保留）') : 'AIza...'} className={input} />
+                        </label>
+                      )}
+                    </div>
+                    <p className="text-[11px] text-slate-500">{t('media_key_reuse_hint', '若「模型設定」中使用的是 OpenAI 或 Gemini，未填寫時會自動沿用該 API Key。')}</p>
+                  </div>
+                )}
+
+                <div className="flex items-center justify-end gap-2">
+                  {savedMsg && <span className="text-emerald-300 text-[11px]">{savedMsg}</span>}
+                  <button type="button" onClick={saveSettings} className="px-4 py-2 rounded-xl glass-button-primary text-xs font-semibold text-zinc-950">
+                    {t('save', '儲存')}
+                  </button>
+                </div>
               </div>
-              <p className="text-[11px] text-slate-500">{t('media_key_reuse_hint', '若「模型設定」中使用的是 OpenAI 或 Gemini，未填寫時會自動沿用該 API Key。')}</p>
-              <div className="flex items-center justify-end gap-2">
-                {savedMsg && <span className="text-emerald-300 text-[11px]">{savedMsg}</span>}
-                <button type="button" onClick={saveSettings} className="px-4 py-2 rounded-xl glass-button-primary text-xs font-semibold text-zinc-950">
-                  {t('save', '儲存')}
-                </button>
-              </div>
-            </div>
-          )}
+            );
+          })()}
         </div>
       </div>
     </div>

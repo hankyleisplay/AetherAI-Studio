@@ -13,9 +13,24 @@ const CREATE_NEW_CONSOLE: u32 = 0x00000010;
 const RELEASE_API_URL: &str = "https://api.github.com/repos/hankyleisplay/AetherAI-Studio/releases/latest";
 const RELEASE_DOWNLOAD_PREFIX: &str = "https://github.com/hankyleisplay/AetherAI-Studio/releases/download/";
 
-#[derive(Serialize, Deserialize, Debug, Default, Clone)]
+fn default_true() -> bool {
+    true
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct LauncherConfig {
     pub custom_project_path: Option<String>,
+    #[serde(default = "default_true")]
+    pub auto_start_ollama: bool,
+}
+
+impl Default for LauncherConfig {
+    fn default() -> Self {
+        Self {
+            custom_project_path: None,
+            auto_start_ollama: true,
+        }
+    }
 }
 
 fn get_config_path() -> PathBuf {
@@ -170,6 +185,7 @@ pub struct SystemInfo {
     pub current_version: String,
     pub is_ready: bool,
     pub is_installed: bool,
+    pub auto_start_ollama: bool,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
@@ -390,6 +406,8 @@ fn get_system_info() -> SystemInfo {
         .map(|pv| if is_newer_version(&pv, CURRENT_VERSION) { pv } else { CURRENT_VERSION.to_string() })
         .unwrap_or_else(|| CURRENT_VERSION.to_string());
 
+    let cfg = load_launcher_config();
+
     SystemInfo {
         project_path: project_dir.map(|p| p.to_string_lossy().to_string()),
         python_path: python_exe,
@@ -397,6 +415,7 @@ fn get_system_info() -> SystemInfo {
         current_version: ver,
         is_ready,
         is_installed,
+        auto_start_ollama: cfg.auto_start_ollama,
     }
 }
 
@@ -1021,8 +1040,16 @@ fn find_available_port(start_port: u16) -> u16 {
     start_port
 }
 
+#[tauri::command]
+fn set_auto_start_ollama(enabled: bool) -> Result<bool, String> {
+    let mut cfg = load_launcher_config();
+    cfg.auto_start_ollama = enabled;
+    save_launcher_config(&cfg);
+    Ok(enabled)
+}
+
 #[tauri::command(async)]
-fn launch_mode(mode: String, port: u16, low_spec: bool) -> Result<String, String> {
+fn launch_mode(mode: String, port: u16, low_spec: bool, auto_start_ollama: Option<bool>) -> Result<String, String> {
     // If project is not installed yet, auto-install first!
     let project_dir = match find_project_root() {
         Some(p) => p,
@@ -1054,6 +1081,8 @@ fn launch_mode(mode: String, port: u16, low_spec: bool) -> Result<String, String
     } else {
         find_available_port(port.saturating_add(1))
     };
+    let enable_ollama = auto_start_ollama.unwrap_or_else(|| load_launcher_config().auto_start_ollama);
+    let ollama_autostart_env = if enable_ollama { "1" } else { "0" };
     let is_multi = actual_port != port;
     let port_str = actual_port.to_string();
 
@@ -1071,6 +1100,7 @@ fn launch_mode(mode: String, port: u16, low_spec: bool) -> Result<String, String
 
             let mut cmd = cmd_shell("/c", &exec_cmd);
             cmd.current_dir(&project_dir);
+            cmd.env("AETHER_OLLAMA_AUTOSTART", ollama_autostart_env);
 
             #[cfg(windows)]
             cmd.creation_flags(CREATE_NO_WINDOW);
@@ -1099,6 +1129,7 @@ fn launch_mode(mode: String, port: u16, low_spec: bool) -> Result<String, String
 
             let mut cmd = cmd_shell("/k", &exec_cmd);
             cmd.current_dir(&project_dir);
+            cmd.env("AETHER_OLLAMA_AUTOSTART", ollama_autostart_env);
 
             #[cfg(windows)]
             cmd.creation_flags(CREATE_NEW_CONSOLE);
@@ -1127,6 +1158,7 @@ fn launch_mode(mode: String, port: u16, low_spec: bool) -> Result<String, String
 
             let mut cmd = cmd_shell("/k", &exec_cmd);
             cmd.current_dir(&project_dir);
+            cmd.env("AETHER_OLLAMA_AUTOSTART", ollama_autostart_env);
 
             #[cfg(windows)]
             cmd.creation_flags(CREATE_NEW_CONSOLE);
@@ -1275,6 +1307,7 @@ pub fn run() {
             apply_update,
             self_update_launcher,
             select_custom_project_dir,
+            set_auto_start_ollama,
             close_all_instances,
             launch_mode,
             create_desktop_shortcut,

@@ -21,7 +21,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, AsyncGenerator, Dict, List, Optional
 
-from backend.app.coding.tools import CodingToolset, ToolResult, shell_info, truncate_middle
+from backend.app.coding.tools import CodingToolset, ToolResult, list_background_processes, shell_info, truncate_middle
 from backend.app.config import get_effective_workspace_dir
 from backend.app.llm.provider import ModelConfig, UnifiedLLMClient
 from backend.app.storage.database import db
@@ -160,6 +160,23 @@ class CodingAgent:
                 lines.append("- Git: not a repository")
         except Exception:
             pass
+        try:
+            from backend.app.services import project_db
+            dbs = project_db.list_databases(self.root)
+            if dbs:
+                lines.append("- Project Databases: " + ", ".join(f"{d['path']} ({d['table_count']} tables)" for d in dbs[:8]))
+            else:
+                lines.append("- Project Databases: none yet (create with `db_create`)")
+        except Exception:
+            pass
+        try:
+            servers = [s for s in list_background_processes(self.root) if s.get("running")]
+            if servers:
+                lines.append("- Running Servers: " + ", ".join(f"{s['task_id']} ({s.get('url') or s['command']})" for s in servers[:6]))
+            else:
+                lines.append("- Running Servers: none")
+        except Exception:
+            pass
         tree = self.tools.execute("list_dir", {"path": ".", "depth": 1}).output
         tree_cap = 1400 if self.speed_boost else 3000
         return "\n".join(lines) + "\n\nTop-level contents:\n" + truncate_middle(tree, tree_cap)
@@ -187,12 +204,17 @@ class CodingAgent:
 
 # How to work
 1. Understand before changing: use glob / grep / list_dir to locate the relevant code, then read_file the parts you need. Never guess file contents or APIs.
-2. For tasks with several steps, call todo_write with a short plan first and keep it updated as you go.
+2. For tasks with several steps, call todo_write with a clear ordered plan first. Execute EVERY step strictly in order: right after finishing each step, call todo_write to mark it `completed` and advance the next step to `in_progress`. Never write a final answer while any planned step is still `pending` or `in_progress`.
 3. Make focused changes with edit_file (exact string replacement) or multi_edit for several changes to one file. Use write_file only for new files or full rewrites. Match the surrounding code style.
 4. Verify your work: check_syntax right after editing (supports Python, JS, JSON, and inline <script> in .html).
    - For HTML/CSS/JS pages, interactive browser games, or web apps: use `browser_verify` (passing `path="index.html"` or a running server `url`, plus interactive `actions` like click/key/wait/eval and `assert_js`) to run real headless browser verification instead of leaving manual verification to the user.
    - For build/test suites: run them with `run_command`. Use git (status / diff) to review what you changed; web_search and web_fetch when you need documentation.
-5. Keep going until the task is complete. When you are done, reply WITHOUT calling a tool: summarise what changed (files and why) and how you verified it. Be concise.
+5. Keep going until all steps in your plan are `completed` and verified. When you are done, reply WITHOUT calling a tool: summarise what changed (files and why) and how you verified it. Be concise.
+
+# Workspace Services (Shared with User)
+- The user's Workspace Drawer has live **Services** panels (**Database** and **Servers**) that mirror your state in real time:
+  - **SQLite Databases**: Use `db_list`, `db_create(name, init_sql)`, `db_inspect(path)`, and `db_query(path, sql)` when building or inspecting data-backed apps. Any database you create or modify immediately appears in the user's Database inspector.
+  - **Live Servers**: Use `background_process` (`action="start"`, `wait_for_port=...`, `logs`, `list`, `stop`) to manage dev/static/backend servers. Any server started by you or by the user is shared in the live Server panel (check `# Environment` above for already-running servers before starting a duplicate).
 
 # Rules
 - All paths are relative to the project root. Stay inside it.
@@ -336,6 +358,7 @@ class CodingAgent:
         tool_records: List[Dict[str, Any]] = []
         recent_calls: List[str] = []
         loop_state = {"fail_streak": 0}
+        plan_nudges = 0
         ended_by = "answer"
 
         if self.state.get("todos"):
@@ -399,6 +422,28 @@ class CodingAgent:
                                        for c in step_calls]} if step_calls else {}),
                 })
                 if not step_calls:
+                    todos = self.state.get("todos") or []
+                    unfinished = [t for t in todos if t.get("status") != "completed"]
+                    if unfinished and plan_nudges < 3 and step < MAX_STEPS - 2 and not stop.is_set():
+                        plan_nudges += 1
+                        done_cnt = len(todos) - len(unfinished)
+                        remaining = "\n".join(f"- ({t.get('status', 'pending')}) {t.get('content', '')}" for t in unfinished)
+                        self.transcript.append({
+                            "role": "user",
+                            "content": (
+                                f"[System Plan Check] Your execution plan still has unfinished steps ({done_cnt}/{len(todos)} completed):\n"
+                                f"{remaining}\n"
+                                "Do NOT stop early. Continue executing the remaining steps strictly in order using your tools, "
+                                "verify each result, and call `todo_write` to mark every step `completed` before writing your final summary."
+                            ),
+                        })
+                        yield {
+                            "type": "status",
+                            "stage": "thinking",
+                            "text": "繼續執行未完成計畫步驟...",
+                            "key": "code_status_continuing_plan",
+                        }
+                        continue
                     break  # final answer
 
                 # In 1.5x Acceleration Mode, run consecutive non-mutating tool calls concurrently
@@ -504,6 +549,16 @@ class CodingAgent:
             output_for_model += (f"\n\n[STOP: your last {loop_state['fail_streak']} tool calls all failed. Do not retry the "
                                  "same thing. Re-read the relevant file to see its current content, then make one "
                                  "different, careful attempt — or, if the task is already done, give your final answer.]")
+        if name in ("write_file", "edit_file", "multi_edit", "run_command", "browser_verify", "db_create", "db_query", "background_process"):
+            todos = self.state.get("todos") or []
+            unfinished = [t for t in todos if t.get("status") != "completed"]
+            if unfinished:
+                done_cnt = len(todos) - len(unfinished)
+                active_item = next((t for t in unfinished if t.get("status") == "in_progress"), unfinished[0])
+                output_for_model += (
+                    f"\n\n[Plan Progress: {done_cnt}/{len(todos)} completed. Active step: \"{active_item.get('content', '')}\". "
+                    "Update progress via `todo_write` as soon as a step is done and proceed to the next step.]"
+                )
         self.transcript.append({"role": "tool", "tool_call_id": call_id, "name": name, "content": output_for_model})
         return {"id": call_id, "name": name, "args": args, "output": truncate_middle(result.output, 6000),
                 "success": result.ok, "duration": duration, "display": result.display}

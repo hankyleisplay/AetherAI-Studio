@@ -78,7 +78,10 @@ const I18N = {
     btn_confirm: "確定",
     btn_cancel: "取消",
     update_launcher_step_failed: "專案已更新完成，但啟動器更新失敗: ",
-    toast_dismiss: "關閉"
+    toast_dismiss: "關閉",
+    ollama_autostart_title: "自動開啟本機 Ollama 引擎",
+    ollama_autostart_badge: "整合最完整 · 推薦",
+    ollama_autostart_desc: "Ollama 與 Aether 的整合最完整（背景自動啟動、模型預熱秒回、一鍵下載與即時日誌）；若改用 LM Studio 或雲端 API，可關閉此項以免背景佔用記憶體。"
   },
   "zh-CN": {
     app_subtitle: "桌面代理运行环境 • Tauri + Rust",
@@ -157,7 +160,10 @@ const I18N = {
     btn_confirm: "确定",
     btn_cancel: "取消",
     update_launcher_step_failed: "项目已更新完成，但启动器更新失败: ",
-    toast_dismiss: "关闭"
+    toast_dismiss: "关闭",
+    ollama_autostart_title: "自动开启本地 Ollama 引擎",
+    ollama_autostart_badge: "整合最完整 · 推荐",
+    ollama_autostart_desc: "Ollama 与 Aether 的整合最完整（后台自动启动、模型预热秒回、一键下载与实时日志）；若改用 LM Studio 或云端 API，可关闭此项以免后台占用内存。"
   },
   "en": {
     app_subtitle: "Desktop Agent Runtime • Tauri + Rust",
@@ -236,7 +242,10 @@ const I18N = {
     btn_confirm: "OK",
     btn_cancel: "Cancel",
     update_launcher_step_failed: "The project was updated, but the launcher update failed: ",
-    toast_dismiss: "Dismiss"
+    toast_dismiss: "Dismiss",
+    ollama_autostart_title: "Auto-start Local Ollama Engine",
+    ollama_autostart_badge: "Best Integration · Recommended",
+    ollama_autostart_desc: "Ollama has the deepest integration with Aether (auto-start, instant warmup, 1-click download & live logs). Turn off if you use LM Studio or cloud APIs."
   },
   "ja": {
     app_subtitle: "デスクトップエージェント環境 • Tauri + Rust",
@@ -315,7 +324,10 @@ const I18N = {
     btn_confirm: "OK",
     btn_cancel: "キャンセル",
     update_launcher_step_failed: "プロジェクトは更新されましたが、起動ツールの更新に失敗しました: ",
-    toast_dismiss: "閉じる"
+    toast_dismiss: "閉じる",
+    ollama_autostart_title: "ローカル Ollama エンジンを自動起動",
+    ollama_autostart_badge: "統合が最も充実 · 推奨",
+    ollama_autostart_desc: "Ollama は Aether との統合が最も充実しています（自動起動・モデル事前ロード・ワンクリック取得・ライブログ）。LM Studio やクラウド API を使う場合はオフにできます。"
   }
 };
 
@@ -813,6 +825,11 @@ function updateSystemDisplay(info) {
   systemReadyText.textContent = t(isSystemReady ? "env_core_ready" : "env_core_missing");
   setTone(systemReadyText, isSystemReady ? "ok" : "err");
 
+  const toggleAutoOllamaEl = document.getElementById("toggle-auto-ollama");
+  if (toggleAutoOllamaEl) {
+    toggleAutoOllamaEl.checked = info.auto_start_ollama !== false;
+  }
+
   const versionBadge = document.getElementById("app-version-badge");
   if (versionBadge && info.current_version) {
     versionBadge.textContent = `v${info.current_version}`;
@@ -1013,10 +1030,12 @@ async function launch(mode, btn) {
 
   const port = readPort();
   const lowSpec = false;
+  const toggleAutoOllamaEl = document.getElementById("toggle-auto-ollama");
+  const autoStartOllama = toggleAutoOllamaEl ? Boolean(toggleAutoOllamaEl.checked) : true;
   setStatusKey(mode === "desktop" ? "desktop_launching" : mode === "cli" ? "cli_launching" : "browser_launching", null, "info");
 
   try {
-    const msg = await invoke("launch_mode", { mode, port, lowSpec });
+    const msg = await invoke("launch_mode", { mode, port, lowSpec, autoStartOllama });
     setStatusText(msg, "info");
     const match = String(msg).match(/(?:切換至連接埠|切換至埠號|Port)\s*(\d+)/i);
     if (match && match[1]) {
@@ -1041,6 +1060,17 @@ async function launch(mode, btn) {
 btnLaunchDesktop.addEventListener("click", () => launch("desktop", btnLaunchDesktop));
 btnLaunchCli.addEventListener("click", () => launch("cli", btnLaunchCli));
 btnLaunchBrowser.addEventListener("click", () => launch("browser", btnLaunchBrowser));
+
+const toggleAutoOllamaCtrl = document.getElementById("toggle-auto-ollama");
+if (toggleAutoOllamaCtrl) {
+  toggleAutoOllamaCtrl.addEventListener("change", async () => {
+    try {
+      await invoke("set_auto_start_ollama", { enabled: Boolean(toggleAutoOllamaCtrl.checked) });
+    } catch (err) {
+      console.error("Failed to save auto_start_ollama:", err);
+    }
+  });
+}
 
 btnCreateShortcut.addEventListener("click", async () => {
   try {

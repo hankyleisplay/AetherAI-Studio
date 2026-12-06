@@ -49,7 +49,7 @@ async def lifespan(app: FastAPI):
     ollama_start = None
     try:
         saved_cfg = db.get_setting("active_model_config") or {}
-        if (saved_cfg.get("provider") or "ollama") == "ollama":
+        if (saved_cfg.get("provider") or "ollama") == "ollama" and ollama_manager.autostart_enabled():
             async def _startup_ollama_and_warm():
                 base_u = saved_cfg.get("base_url") or "http://127.0.0.1:11434"
                 res = await ollama_manager.ensure_running(base_u)
@@ -215,6 +215,8 @@ class TerminalExecPayload(BaseModel):
 class SessionCreate(BaseModel):
     title: Optional[str] = "新對話"
     persona_id: Optional[str] = "assistant"
+    mode: Optional[str] = "chat"
+    project: Optional[str] = ""
 
 class ToolToggle(BaseModel):
     enabled: bool
@@ -351,13 +353,15 @@ async def get_active_model_config():
 async def save_active_model_config(config: ModelConfig):
     db.set_setting("active_model_config", config.model_dump())
     if config.provider == "ollama" and (config.model or "").strip():
-        asyncio.create_task(
-            ollama_manager.warmup_model(
-                config.base_url or "http://127.0.0.1:11434",
-                config.model,
-                config.context_window or 4096,
+        base_u = config.base_url or "http://127.0.0.1:11434"
+        if ollama_manager.autostart_enabled() or await ollama_manager.reachable_base(base_u, timeout=0.8):
+            asyncio.create_task(
+                ollama_manager.warmup_model(
+                    base_u,
+                    config.model,
+                    config.context_window or 4096,
+                )
             )
-        )
     return {"status": "saved", "config": config.model_dump()}
 
 # Model Testing & Discovery
@@ -381,22 +385,22 @@ def _active_ollama_base(override: Optional[str] = None) -> str:
     return override or saved.get("base_url") or "http://127.0.0.1:11434"
 
 @app.get("/api/ollama/logs")
-async def ollama_logs(limit: int = 120):
+async def ollama_logs(limit: int = 120, lang: str = "zh-TW"):
     return {
-        "lines": ollama_manager.get_recent_logs(max(1, min(limit, 250))),
+        "lines": ollama_manager.get_recent_logs(max(1, min(limit, 250)), lang=lang),
         "status": ollama_manager.get_runtime_status(),
     }
 
 
 @app.get("/api/ollama/logs/stream")
-async def ollama_logs_stream():
+async def ollama_logs_stream(lang: str = "zh-TW"):
     async def log_gen():
-        for ln in ollama_manager.get_recent_logs(60):
-            yield {"event": "line", "data": json.dumps({"text": ln}, ensure_ascii=False)}
+        for ev in ollama_manager.get_recent_log_events(60, lang=lang):
+            yield {"event": "line", "data": json.dumps({"text": ev["text"], "key": ev.get("key")}, ensure_ascii=False)}
         yield {"event": "status", "data": json.dumps(ollama_manager.get_runtime_status(), ensure_ascii=False)}
-        async for ln in ollama_manager.subscribe_logs():
-            yield {"event": "line", "data": json.dumps({"text": ln}, ensure_ascii=False)}
-            if ln.startswith("[Aether]"):
+        async for ev in ollama_manager.subscribe_log_events(lang=lang):
+            yield {"event": "line", "data": json.dumps({"text": ev["text"], "key": ev.get("key")}, ensure_ascii=False)}
+            if ev.get("key") or str(ev.get("text", "")).startswith("[Aether]"):
                 yield {"event": "status", "data": json.dumps(ollama_manager.get_runtime_status(), ensure_ascii=False)}
 
     return EventSourceResponse(log_gen())
@@ -521,22 +525,38 @@ async def generate_ai_session_title(session_id: str, prompt_snippet: str, config
 @app.post("/api/chat/stream")
 async def chat_stream(request: ChatRequest):
     # Determine session
+    req_mode = "code" if request.mode == "code" else "chat"
+    req_project = (request.project or "") if req_mode == "code" else ""
     session_id = request.session_id
     needs_ai_title = False
     if not session_id:
         needs_ai_title = True
-        title = "新對話"
-        new_sess = db.create_session(title=title, persona_id=request.persona_id or "assistant")
+        title = "開啟 Code 對話" if req_mode == "code" else "新對話"
+        new_sess = db.create_session(
+            title=title,
+            persona_id=request.persona_id or "assistant",
+            mode=req_mode,
+            project=req_project,
+        )
         session_id = new_sess["id"]
     else:
         # Verify session exists
         sess = db.get_session(session_id)
         if not sess:
             needs_ai_title = True
-            title = "新對話"
-            db.create_session(title=title, persona_id=request.persona_id or "assistant", session_id=session_id)
-        elif sess.get("title") in ("新對話", "開啟新對話", "New Session", "新会话") or not sess.get("title"):
-            needs_ai_title = True
+            title = "開啟 Code 對話" if req_mode == "code" else "新對話"
+            db.create_session(
+                title=title,
+                persona_id=request.persona_id or "assistant",
+                session_id=session_id,
+                mode=req_mode,
+                project=req_project,
+            )
+        else:
+            if sess.get("mode") != req_mode or (req_mode == "code" and req_project and sess.get("project") != req_project):
+                db.update_session(session_id, mode=req_mode, project=req_project if req_mode == "code" else None)
+            if sess.get("title") in ("新對話", "開啟新對話", "開啟 Code 對話", "New Session", "新会话") or not sess.get("title"):
+                needs_ai_title = True
 
     # Determine Model Config
     if request.model_config_override:
@@ -823,7 +843,13 @@ async def list_sessions():
 
 @app.post("/api/sessions")
 async def create_session(data: SessionCreate):
-    return db.create_session(title=data.title or "新對話", persona_id=data.persona_id or "assistant")
+    req_mode = "code" if data.mode == "code" else "chat"
+    return db.create_session(
+        title=data.title or "新對話",
+        persona_id=data.persona_id or "assistant",
+        mode=req_mode,
+        project=(data.project or "") if req_mode == "code" else "",
+    )
 
 @app.get("/api/sessions/search")
 async def search_sessions_endpoint(q: str = ""):
@@ -964,7 +990,9 @@ async def export_session(session_id: str, format: str = "markdown"):
 async def update_session(session_id: str, payload: Dict[str, Any]):
     title = payload.get("title")
     persona_id = payload.get("persona_id")
-    db.update_session(session_id, title=title, persona_id=persona_id)
+    mode = payload.get("mode")
+    project = payload.get("project")
+    db.update_session(session_id, title=title, persona_id=persona_id, mode=mode, project=project)
     return {"status": "updated", "id": session_id}
 
 # On-Demand AI Session Title Generation
@@ -2348,6 +2376,185 @@ async def git_ai_commit_msg(payload: Optional[Dict[str, str]] = None):
         return {"commit_message": msg_lines[0].strip()}
     except Exception:
         return {"commit_message": "feat: 更新專案代碼與架構"}
+
+
+class GitInitPayload(BaseModel):
+    project: Optional[str] = None
+    default_branch: str = "main"
+    create_gitignore: bool = True
+
+
+@app.post('/api/git/init')
+async def git_init_repo(payload: Optional[GitInitPayload] = None):
+    p = payload or GitInitPayload()
+    target_project = p.project or db.get_setting('active_project')
+    target_dir = _project_dir(target_project)
+    branch = (p.default_branch or "main").strip() or "main"
+
+    if (target_dir / '.git').exists():
+        return {"status": "ok", "already_initialized": True, "branch": branch, "created_gitignore": False}
+
+    try:
+        res = await _run(["git", "init", "-b", branch], capture_output=True, text=True, cwd=str(target_dir), timeout=15)
+        if res.returncode != 0:
+            res = await _run(["git", "init"], capture_output=True, text=True, cwd=str(target_dir), timeout=15)
+            if res.returncode != 0:
+                raise HTTPException(status_code=500, detail=res.stderr or res.stdout or "git init failed")
+            await _run(["git", "branch", "-M", branch], capture_output=True, text=True, cwd=str(target_dir), timeout=10)
+
+        created_gitignore = False
+        gitignore_path = target_dir / '.gitignore'
+        if p.create_gitignore and not gitignore_path.exists():
+            gitignore_path.write_text(
+                "node_modules/\n.venv/\nvenv/\n__pycache__/\n*.pyc\n.env\n*.log\n.DS_Store\n",
+                encoding="utf-8"
+            )
+            created_gitignore = True
+        return {
+            "status": "ok",
+            "already_initialized": False,
+            "branch": branch,
+            "created_gitignore": created_gitignore,
+            "path": str(target_dir),
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"git init failed: {e}")
+
+
+# ================= Shared Workspace Services (SQLite DB & Live Servers) =================
+
+class DbCreatePayload(BaseModel):
+    name: str
+    init_sql: Optional[str] = ""
+    project: Optional[str] = None
+
+
+class DbQueryPayload(BaseModel):
+    path: str
+    sql: str
+    max_rows: Optional[int] = 100
+    project: Optional[str] = None
+
+
+@app.get('/api/workspace/db/list')
+async def workspace_db_list(project: Optional[str] = None):
+    from backend.app.services import project_db
+    target_project = project or db.get_setting('active_project')
+    target_dir = _project_dir(target_project)
+    items = await asyncio.to_thread(project_db.list_databases, target_dir)
+    return {"databases": items, "project": target_project}
+
+
+@app.post('/api/workspace/db/create')
+async def workspace_db_create(payload: DbCreatePayload):
+    from backend.app.services import project_db
+    target_project = payload.project or db.get_setting('active_project')
+    target_dir = _project_dir(target_project)
+    try:
+        return await asyncio.to_thread(project_db.create_database, target_dir, payload.name, payload.init_sql or "")
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.get('/api/workspace/db/inspect')
+async def workspace_db_inspect(path: str, project: Optional[str] = None):
+    from backend.app.services import project_db
+    target_project = project or db.get_setting('active_project')
+    target_dir = _project_dir(target_project)
+    try:
+        return await asyncio.to_thread(project_db.inspect_database, target_dir, path)
+    except FileNotFoundError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.post('/api/workspace/db/query')
+async def workspace_db_query(payload: DbQueryPayload):
+    from backend.app.services import project_db
+    target_project = payload.project or db.get_setting('active_project')
+    target_dir = _project_dir(target_project)
+    try:
+        return await asyncio.to_thread(
+            project_db.query_database, target_dir, payload.path, payload.sql, payload.max_rows or 100
+        )
+    except FileNotFoundError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+class ServerStartPayload(BaseModel):
+    command: str
+    name: Optional[str] = ""
+    cwd: Optional[str] = "."
+    port: Optional[int] = None
+    project: Optional[str] = None
+
+
+class ServerStopPayload(BaseModel):
+    task_id: str
+
+
+@app.get('/api/workspace/servers')
+async def workspace_servers_list(project: Optional[str] = None):
+    from backend.app.coding.tools import list_background_processes
+    target_project = project or db.get_setting('active_project')
+    target_dir = _project_dir(target_project)
+    servers = await asyncio.to_thread(list_background_processes, target_dir)
+    return {"servers": servers, "project": target_project}
+
+
+@app.post('/api/workspace/servers/start')
+async def workspace_servers_start(payload: ServerStartPayload):
+    from backend.app.coding.tools import start_managed_background_process
+    cmd = (payload.command or "").strip()
+    if not cmd:
+        raise HTTPException(status_code=400, detail="Server command is required")
+    target_project = payload.project or db.get_setting('active_project')
+    target_dir = _project_dir(target_project)
+    sub = (payload.cwd or ".").strip() or "."
+    workdir = (target_dir / sub).resolve()
+    try:
+        workdir.relative_to(target_dir.resolve())
+    except ValueError:
+        raise HTTPException(status_code=400, detail="cwd escapes project root")
+    if not workdir.is_dir():
+        raise HTTPException(status_code=400, detail=f"Directory not found: {sub}")
+    try:
+        info = await asyncio.to_thread(
+            start_managed_background_process,
+            cmd,
+            workdir,
+            payload.port,
+            2.5,
+            payload.name or "",
+            "user",
+            target_dir,
+        )
+        return info
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.post('/api/workspace/servers/stop')
+async def workspace_servers_stop(payload: ServerStopPayload):
+    from backend.app.coding.tools import stop_managed_background_process
+    try:
+        return await asyncio.to_thread(stop_managed_background_process, payload.task_id)
+    except KeyError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+
+
+@app.get('/api/workspace/servers/{task_id}/logs')
+async def workspace_server_logs(task_id: str, tail: int = 80):
+    from backend.app.coding.tools import get_background_process_logs
+    try:
+        return await asyncio.to_thread(get_background_process_logs, task_id, tail)
+    except KeyError as e:
+        raise HTTPException(status_code=404, detail=str(e))
 
 # Serve Frontend static assets if built
 FRONTEND_DIST = (BASE_DIR.parent / "frontend" / "dist").resolve()

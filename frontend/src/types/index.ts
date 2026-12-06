@@ -132,6 +132,8 @@ export interface Session {
   id: string;
   title: string;
   persona_id: string;
+  mode?: 'chat' | 'code';
+  project?: string;
   created_at: string;
   updated_at: string;
 }

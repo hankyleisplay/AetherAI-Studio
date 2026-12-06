@@ -99,6 +99,7 @@ export const ReviewModal: React.FC<ReviewModalProps> = ({
   const [commitMsg, setCommitMsg] = useState('');
   const [isAiCommitLoading, setIsAiCommitLoading] = useState(false);
   const [isPushing, setIsPushing] = useState(false);
+  const [isInitializingGit, setIsInitializingGit] = useState(false);
   const [gitNotice, setGitNotice] = useState('');
   const [isRefreshing, setIsRefreshing] = useState(false);
 
@@ -443,7 +444,9 @@ export const ReviewModal: React.FC<ReviewModalProps> = ({
                     : 'bg-[#161619] border-white/[0.08] text-zinc-400 hover:text-zinc-200'
                 }`}
               >
-                {filterAgentOnly ? `Agent Edits (${agentFiles.length})` : `全部變更 (${localReview.total_files})`}
+                {filterAgentOnly
+                  ? `Agent Edits (${agentFiles.length})`
+                  : t('review_all_changes', '全部變更 ({count})', { count: localReview.total_files })}
               </button>
               <button
                 type="button"
@@ -519,10 +522,42 @@ export const ReviewModal: React.FC<ReviewModalProps> = ({
                 </>
               )
             ) : !gitState.is_git ? (
-              <div className="flex-1 flex flex-col items-center justify-center text-zinc-500 gap-2 p-6">
-                <GitBranch className="w-8 h-8 opacity-35" />
-                <p className="text-sm font-medium text-zinc-300">此資料夾目前不是 Git 版本庫</p>
-                <p className="text-xs text-zinc-500">請切回「Review」分頁檢視本地檔案變更</p>
+              <div className="flex-1 flex flex-col items-center justify-center text-zinc-500 gap-3 p-6 text-center">
+                <GitBranch className="w-9 h-9 opacity-45 text-emerald-400" />
+                <div className="space-y-1">
+                  <p className="text-sm font-medium text-zinc-200">{t('not_git_repo', '目前專案尚未初始化 Git 倉庫')}</p>
+                  <p className="text-xs text-zinc-500 max-w-sm">
+                    {t('git_init_desc', '初始化後即可使用 Git 分支管理、Diff 追蹤與一鍵 Commit & Push 到 GitHub（同時自動建立 .gitignore）。')}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={isInitializingGit}
+                  onClick={async () => {
+                    setIsInitializingGit(true);
+                    setGitNotice('');
+                    try {
+                      const res = await fetch('/api/git/init', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ project: activeProject, default_branch: 'main', create_gitignore: true }),
+                      });
+                      const data = await res.json().catch(() => ({}));
+                      if (!res.ok) throw new Error(data.detail || 'git init failed');
+                      setGitNotice(t('git_init_success', '✅ 已成功初始化為 Git 儲存庫（分支 main）'));
+                      await refreshAll();
+                    } catch (err: any) {
+                      setGitNotice(err.message || 'git init failed');
+                    } finally {
+                      setIsInitializingGit(false);
+                    }
+                  }}
+                  className="px-4 py-2 rounded-xl glass-button-primary text-xs font-semibold text-zinc-950 flex items-center gap-2 disabled:opacity-50"
+                >
+                  <GitBranch className="w-3.5 h-3.5" />
+                  <span>{isInitializingGit ? t('git_init_running', '正在初始化 Git 儲存庫...') : t('git_init_btn', '一鍵初始化為 Git 儲存庫')}</span>
+                </button>
+                {gitNotice && <p className="text-xs text-emerald-300">{gitNotice}</p>}
               </div>
             ) : !selectedGitMeta ? (
               <div className="flex-1 flex flex-col items-center justify-center text-zinc-500 gap-2 p-6">

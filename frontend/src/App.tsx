@@ -724,12 +724,43 @@ export const App: React.FC = () => {
     }
   };
 
-  const handleNewSession = async () => {
+  const handleSelectSession = async (id: string) => {
+    setActiveSessionId(id);
+    const target = sessions.find(s => s.id === id);
+    if (target?.mode === 'code' || target?.mode === 'chat') {
+      handleToggleMode(target.mode);
+      if (target.mode === 'code' && target.project) {
+        const exists = projects.some(p => p.name === target.project);
+        if (exists && target.project !== activeProject) {
+          setActiveProject(target.project);
+          fetch('/api/projects/select', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ name: target.project })
+          }).catch(() => {});
+        }
+      }
+    }
+  };
+
+  const handleNewSession = async (overrideMode?: 'chat' | 'code') => {
+    const targetMode = overrideMode || mode;
+    if (overrideMode && overrideMode !== mode) {
+      handleToggleMode(overrideMode);
+    }
+    const defaultTitle = targetMode === 'code'
+      ? t('new_code_session', '開啟 Code 對話')
+      : t('new_session', '開啟新對話');
     try {
       const res = await fetch('/api/sessions', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ title: t('new_session', '開啟新對話'), persona_id: selectedPersonaId })
+        body: JSON.stringify({
+          title: defaultTitle,
+          persona_id: selectedPersonaId,
+          mode: targetMode,
+          project: targetMode === 'code' ? (activeProject || '') : ''
+        })
       });
       if (res.ok) {
         const newSess = await res.json();
@@ -1207,7 +1238,7 @@ export const App: React.FC = () => {
       <Sidebar
         sessions={sessions}
         activeSessionId={activeSessionId}
-        onSelectSession={(id) => setActiveSessionId(id)}
+        onSelectSession={handleSelectSession}
         onNewSession={handleNewSession}
         onDeleteSession={handleDeleteSession}
         personas={personas}
