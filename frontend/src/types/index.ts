@@ -1,5 +1,7 @@
 export type AgentState = 'idle' | 'thinking' | 'calling_tool' | 'generating' | 'error';
+export type AppMode = 'chat' | 'code' | 'computer';
 export type CodeExecutionMode = 'auto' | 'accept_edit' | 'turbo';
+export type ComputerExecutionMode = 'confirm' | 'auto' | 'observe';
 
 export interface ToolCall {
   id: string;
@@ -9,13 +11,13 @@ export interface ToolCall {
   success?: boolean;
   duration?: number;
   isRunning?: boolean;
-  // Code agent: structured result (diff / command) and Accept Edit approval state
+  // Code & Computer agents: structured result (diff / command / computer) and approval state
   display?: ToolDisplay;
   approval?: ToolApproval;
 }
 
 export interface ToolDisplay {
-  kind?: 'diff' | 'command' | 'todos' | 'action';
+  kind?: 'diff' | 'command' | 'todos' | 'action' | 'computer';
   text?: string;
   path?: string;
   diff?: string;
@@ -28,6 +30,14 @@ export interface ToolDisplay {
   timed_out?: boolean;
   duration?: number;
   todos?: TodoItem[];
+  screenshot_url?: string;
+  image_width?: number;
+  image_height?: number;
+  screen_width?: number;
+  screen_height?: number;
+  marker?: { x?: number; y?: number; to_x?: number; to_y?: number } | null;
+  action?: string;
+  high_risk?: boolean;
 }
 
 export interface MediaItem {
@@ -68,10 +78,70 @@ export interface CodeToolInfo {
   enabled: boolean;
 }
 
+export interface ComputerToolInfo {
+  name: string;
+  description: string;
+  parameters: string[];
+  required: string[];
+  mutating_mode: 'read_only' | 'mutating' | 'mixed';
+  mutating: boolean;
+  enabled: boolean;
+}
+
+export interface ComputerControlConfig {
+  enabled: boolean;
+  allow_remote: boolean;
+  default_execution_mode: ComputerExecutionMode;
+  corner_failsafe: boolean;
+  auto_screenshot_after_action: boolean;
+  show_coordinate_grid: boolean;
+  max_steps: number;
+  screenshot_max_width: number;
+  is_local?: boolean;
+}
+
+export interface ComputerCapabilities {
+  os: string;
+  os_release: string;
+  machine: string;
+  hostname: string;
+  username: string;
+  home_dir: string;
+  folders: Record<string, string>;
+  display_available: boolean;
+  monitors: Array<{ index: number; left: number; top: number; width: number; height: number; primary: boolean }>;
+  screen_width?: number | null;
+  screen_height?: number | null;
+  optional_libs: Record<string, boolean>;
+  native_tools: Record<string, boolean>;
+  warnings: string[];
+  config: ComputerControlConfig;
+  active_sessions: string[];
+  is_local: boolean;
+}
+
+export interface ComputerScreenState {
+  screenshot_url: string | null;
+  capture_id?: string;
+  image_width?: number;
+  image_height?: number;
+  screen_width?: number;
+  screen_height?: number;
+  cursor_x?: number | null;
+  cursor_y?: number | null;
+  active_window?: { title?: string; process?: string } | null;
+  marker?: { x?: number; y?: number; to_x?: number; to_y?: number } | null;
+  display_available?: boolean;
+  error?: string;
+  updated_at?: string;
+}
+
 export interface ToolApproval {
   request_id: string;
   status: 'pending' | 'approved' | 'rejected';
   preview?: ToolDisplay;
+  endpoint?: 'code' | 'computer';
+  high_risk?: boolean;
 }
 
 export interface TodoItem {
@@ -132,7 +202,7 @@ export interface Session {
   id: string;
   title: string;
   persona_id: string;
-  mode?: 'chat' | 'code';
+  mode?: AppMode;
   project?: string;
   created_at: string;
   updated_at: string;

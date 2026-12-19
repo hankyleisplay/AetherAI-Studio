@@ -35,7 +35,18 @@ import {
   ShieldQuestion,
   Link2,
   ImagePlus,
-  Film
+  Film,
+  Camera,
+  MousePointer2,
+  Keyboard,
+  AppWindow,
+  ScanSearch,
+  Rocket,
+  Clipboard,
+  HardDrive,
+  Activity,
+  Sliders,
+  AlertTriangle
 } from 'lucide-react';
 import { ToolCall } from '../types';
 import { useI18n } from '../i18n/I18nContext';
@@ -56,8 +67,9 @@ export const ToolCallCard: React.FC<ToolCallCardProps> = ({ tool }) => {
   const resolveApproval = async (approved: boolean) => {
     if (!tool.approval) return;
     setIsResolving(true);
+    const endpoint = tool.approval.endpoint === 'computer' ? '/api/computer/approve' : '/api/code/approve';
     try {
-      await fetch('/api/code/approve', {
+      await fetch(endpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ request_id: tool.approval.request_id, approved, feedback: approved ? '' : feedback.trim() })
@@ -94,7 +106,36 @@ export const ToolCallCard: React.FC<ToolCallCardProps> = ({ tool }) => {
       case 'generate_video':
         return a.prompt;
       case 'run_command':
+      case 'host_shell':
         return a.command;
+      case 'screen_capture':
+        return a.region ? `region ${JSON.stringify(a.region)}` : `monitor ${a.monitor ?? 0}`;
+      case 'mouse_action':
+        return a.action === 'drag'
+          ? `drag (${a.x},${a.y}) → (${a.to_x},${a.to_y})`
+          : `${a.action || 'click'} (${a.x ?? '?'}, ${a.y ?? '?'})`;
+      case 'keyboard_action':
+        return a.action === 'hotkey'
+          ? (Array.isArray(a.keys) ? a.keys.join('+') : a.key || '')
+          : a.action === 'type'
+            ? String(a.text || '').slice(0, 40)
+            : `${a.action || 'press'} ${a.key || ''}`;
+      case 'window_manage':
+        return [a.action, a.target].filter(Boolean).join(' ');
+      case 'ui_inspect':
+        return a.window_title || 'active window';
+      case 'app_launch':
+        return [a.action, a.target].filter(Boolean).join(' ');
+      case 'clipboard':
+        return a.action || 'read';
+      case 'host_file':
+        return [a.action, a.path].filter(Boolean).join(' ');
+      case 'process_manage':
+        return [a.action, a.filter || (a.pid ? `PID ${a.pid}` : '')].filter(Boolean).join(' ');
+      case 'system_control':
+        return [a.action, a.value ?? a.title ?? ''].filter((x) => x !== '').join(' ');
+      case 'wait':
+        return `${a.seconds ?? 1.5}s`;
       case 'grep':
         return `/${a.pattern}/${a.include ? ` ${a.include}` : ''}`;
       case 'glob':
@@ -118,9 +159,32 @@ export const ToolCallCard: React.FC<ToolCallCardProps> = ({ tool }) => {
         return <Code2 className={cls} />;
       case 'bash_executor':
       case 'run_command':
+      case 'host_shell':
         return <Terminal className={cls} />;
       case 'file_system':
         return <FolderGit2 className={cls} />;
+      case 'host_file':
+        return <HardDrive className={cls} />;
+      case 'screen_capture':
+        return <Camera className={cls} />;
+      case 'mouse_action':
+        return <MousePointer2 className={cls} />;
+      case 'keyboard_action':
+        return <Keyboard className={cls} />;
+      case 'window_manage':
+        return <AppWindow className={cls} />;
+      case 'ui_inspect':
+        return <ScanSearch className={cls} />;
+      case 'app_launch':
+        return <Rocket className={cls} />;
+      case 'clipboard':
+        return <Clipboard className={cls} />;
+      case 'process_manage':
+        return <Activity className={cls} />;
+      case 'system_control':
+        return <Sliders className={cls} />;
+      case 'wait':
+        return <Clock className={cls} />;
       case 'system_status':
         return <Cpu className={cls} />;
       case 'datetime_calc':
@@ -269,17 +333,75 @@ export const ToolCallCard: React.FC<ToolCallCardProps> = ({ tool }) => {
         </div>
       </button>
 
-      {/* Accept Edit Approval */}
+      {/* Accept Edit / Computer Control Approval */}
       {approvalPending && tool.approval && (
         <div className="px-3.5 pb-3 pt-2 border-t border-amber-400/20 bg-amber-500/[0.03] space-y-2.5">
+          {tool.approval.high_risk && (
+            <div className="px-2.5 py-1.5 rounded-lg bg-rose-500/15 border border-rose-500/35 text-[11px] text-rose-200 flex items-center gap-1.5">
+              <AlertTriangle className="w-3.5 h-3.5 text-rose-400 shrink-0" />
+              <span>{t('computer_high_risk_warning', '高風險系統操作：即使在自動模式下仍須由你明確確認')}</span>
+            </div>
+          )}
+
           <div className="text-[11px] text-amber-200/90">
-            {tool.name === 'run_command'
+            {tool.name === 'run_command' || tool.name === 'host_shell'
               ? t('approval_command_prompt', 'Agent 想要執行這個指令：')
-              : tool.approval.preview?.kind === 'action'
+              : tool.approval.preview?.kind === 'action' || tool.approval.preview?.kind === 'computer'
                 ? t('approval_action_prompt', 'Agent 想要執行這個操作：')
                 : t('approval_edit_prompt', 'Agent 想要修改這個檔案：')}
           </div>
-          {tool.approval.preview?.kind === 'action' ? (
+
+          {tool.approval.preview?.kind === 'computer' ? (
+            <div className="space-y-2">
+              <pre className="p-2 rounded-lg bg-[#09090B] border border-white/[0.08] text-amber-100 font-mono text-[11px] whitespace-pre-wrap break-all">
+                {tool.approval.preview.text}
+              </pre>
+              {tool.approval.preview.screenshot_url && (
+                <div className="relative rounded-lg overflow-hidden border border-white/[0.10] bg-black max-w-md">
+                  <img
+                    src={tool.approval.preview.screenshot_url}
+                    alt="Target Preview"
+                    className="w-full h-auto block"
+                  />
+                  {tool.approval.preview.marker &&
+                    tool.approval.preview.marker.x !== undefined &&
+                    tool.approval.preview.marker.y !== undefined && (
+                      <svg
+                        viewBox={`0 0 ${tool.approval.preview.image_width || 1280} ${tool.approval.preview.image_height || 720}`}
+                        className="absolute inset-0 w-full h-full pointer-events-none"
+                      >
+                        <circle
+                          cx={tool.approval.preview.marker.x}
+                          cy={tool.approval.preview.marker.y}
+                          r={16}
+                          fill="rgba(244,63,94,0.22)"
+                          stroke="#fb7185"
+                          strokeWidth={3}
+                        />
+                        <circle
+                          cx={tool.approval.preview.marker.x}
+                          cy={tool.approval.preview.marker.y}
+                          r={4.5}
+                          fill="#f43f5e"
+                        />
+                        {tool.approval.preview.marker.to_x !== undefined &&
+                          tool.approval.preview.marker.to_y !== undefined && (
+                            <line
+                              x1={tool.approval.preview.marker.x}
+                              y1={tool.approval.preview.marker.y}
+                              x2={tool.approval.preview.marker.to_x}
+                              y2={tool.approval.preview.marker.to_y}
+                              stroke="#fb7185"
+                              strokeWidth={3}
+                              strokeDasharray="6 4"
+                            />
+                          )}
+                      </svg>
+                    )}
+                </div>
+              )}
+            </div>
+          ) : tool.approval.preview?.kind === 'action' ? (
             <pre className="p-2 rounded-lg bg-[#09090B] border border-white/[0.08] text-amber-100 font-mono text-[11px] whitespace-pre-wrap break-all">
               {tool.approval.preview.text}
             </pre>
@@ -328,6 +450,23 @@ export const ToolCallCard: React.FC<ToolCallCardProps> = ({ tool }) => {
               {t('approval_reject', '拒絕')}
             </button>
           </div>
+        </div>
+      )}
+
+      {!approvalPending && tool.display?.screenshot_url && (
+        <div className="px-3.5 pb-2.5 pt-2 border-t border-white/[0.06] bg-[#0B0B0D]">
+          <a
+            href={tool.display.screenshot_url}
+            target="_blank"
+            rel="noreferrer"
+            className="inline-block rounded-lg overflow-hidden border border-white/[0.09] hover:border-white/25 transition-colors max-w-xs bg-black"
+          >
+            <img
+              src={tool.display.screenshot_url}
+              alt="Desktop capture"
+              className="w-full h-auto block"
+            />
+          </a>
         </div>
       )}
 

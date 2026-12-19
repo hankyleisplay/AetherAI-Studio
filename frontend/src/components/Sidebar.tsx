@@ -16,9 +16,12 @@ import {
   FolderGit2,
   ChevronDown,
   Bot,
-  Zap
+  Zap,
+  Monitor,
+  Eye,
+  OctagonAlert
 } from 'lucide-react';
-import { Session, Persona, Message, CodeExecutionMode } from '../types';
+import { Session, Persona, Message, CodeExecutionMode, AppMode, ComputerExecutionMode } from '../types';
 import { useI18n } from '../i18n/I18nContext';
 import { APP_VERSION } from '../version';
 
@@ -26,7 +29,7 @@ interface SidebarProps {
   sessions: Session[];
   activeSessionId: string | null;
   onSelectSession: (id: string) => void;
-  onNewSession: (mode?: 'chat' | 'code') => void;
+  onNewSession: (mode?: AppMode) => void;
   onDeleteSession: (id: string, e: React.MouseEvent) => void;
   personas: Persona[];
   selectedPersonaId: string;
@@ -40,8 +43,8 @@ interface SidebarProps {
   onSelectBookmark?: (sessionId: string, messageId: string) => void;
   onBookmarkToggle?: (messageId: string) => void;
   onUpdateSessionTitle?: (id: string, newTitle: string) => void;
-  mode?: 'chat' | 'code';
-  onToggleMode?: (m: 'chat' | 'code') => void;
+  mode?: AppMode;
+  onToggleMode?: (m: AppMode) => void;
   projects?: Array<{ name: string; path: string; file_count: number }>;
   activeProject?: string | null;
   onSelectProject?: (name: string | null) => void;
@@ -50,6 +53,13 @@ interface SidebarProps {
   onCodeExecutionModeChange?: (mode: CodeExecutionMode) => void;
   isTerminalOpen?: boolean;
   onToggleTerminal?: () => void;
+  computerExecutionMode?: ComputerExecutionMode;
+  onComputerExecutionModeChange?: (mode: ComputerExecutionMode) => void;
+  isComputerMonitorOpen?: boolean;
+  onToggleComputerMonitor?: () => void;
+  isStreaming?: boolean;
+  onEmergencyStop?: () => void;
+  onOpenSecuritySettings?: () => void;
 }
 
 export const Sidebar: React.FC<SidebarProps> = ({
@@ -79,7 +89,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
   codeExecutionMode = 'auto',
   onCodeExecutionModeChange,
   isTerminalOpen = false,
-  onToggleTerminal
+  onToggleTerminal,
+  computerExecutionMode = 'confirm',
+  onComputerExecutionModeChange,
+  isComputerMonitorOpen = false,
+  onToggleComputerMonitor,
+  isStreaming = false,
+  onEmergencyStop,
+  onOpenSecuritySettings
 }) => {
   const { t } = useI18n();
   const [activeTab, setActiveTab] = useState<'sessions' | 'bookmarks'>('sessions');
@@ -91,6 +108,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const [isAgentsExpanded, setIsAgentsExpanded] = useState<boolean>(true);
   const [isChatGroupOpen, setIsChatGroupOpen] = useState<boolean>(true);
   const [isCodeGroupOpen, setIsCodeGroupOpen] = useState<boolean>(true);
+  const [isComputerGroupOpen, setIsComputerGroupOpen] = useState<boolean>(true);
   const [isProjectMenuOpen, setIsProjectMenuOpen] = useState<boolean>(false);
   const [isProjectSettingsOpen, setIsProjectSettingsOpen] = useState<boolean>(false);
 
@@ -174,11 +192,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
   };
 
   const displayedSessions = searchResults !== null ? searchResults : sessions;
-  const chatSessions = displayedSessions.filter(s => (s.mode || 'chat') !== 'code');
+  const chatSessions = displayedSessions.filter(s => s.mode !== 'code' && s.mode !== 'computer');
   const codeSessions = displayedSessions.filter(s => s.mode === 'code');
+  const computerSessions = displayedSessions.filter(s => s.mode === 'computer');
 
-  const renderSessionRow = (s: Session, isCode: boolean) => {
+  const renderSessionRow = (s: Session, rowMode: AppMode) => {
     const isActive = s.id === activeSessionId;
+    const isCode = rowMode === 'code';
+    const isComputer = rowMode === 'computer';
     return (
       <div
         key={s.id}
@@ -192,6 +213,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
         <div className="flex items-center gap-2 overflow-hidden pr-1 min-w-0">
           {isCode ? (
             <Code2 className={`w-3.5 h-3.5 shrink-0 ${isActive ? 'text-cyan-300' : 'text-cyan-500/80'}`} />
+          ) : isComputer ? (
+            <Monitor className={`w-3.5 h-3.5 shrink-0 ${isActive ? 'text-violet-300' : 'text-violet-400/80'}`} />
           ) : (
             <MessageSquare className={`w-3.5 h-3.5 shrink-0 ${isActive ? 'text-zinc-200' : 'text-zinc-500'}`} />
           )}
@@ -283,35 +306,49 @@ export const Sidebar: React.FC<SidebarProps> = ({
             </button>
           </div>
 
-          {/* Work Mode Switcher: Chat vs Code */}
+          {/* Work Mode Switcher: Chat vs Code vs Computer */}
           <div className="px-2.5 pb-2">
-            <div className="grid grid-cols-2 gap-1 p-0.5 rounded-lg bg-[#161619] border border-white/[0.06]">
+            <div className="grid grid-cols-3 gap-1 p-0.5 rounded-lg bg-[#161619] border border-white/[0.06]">
               <button
                 type="button"
                 onClick={() => onToggleMode?.('chat')}
-                className={`py-1 px-2 rounded-md text-xs font-medium flex items-center justify-center gap-1.5 transition-colors ${
+                className={`py-1 px-1.5 rounded-md text-[11px] font-medium flex items-center justify-center gap-1 transition-colors ${
                   mode === 'chat'
                     ? 'bg-[#242429] text-zinc-100 shadow-sm'
                     : 'text-zinc-400 hover:text-zinc-200'
                 }`}
                 title={t('mode_chat', '對話模式 (Chat)')}
               >
-                <MessageSquare className="w-3.5 h-3.5" />
-                <span>{t('mode_chat_short', '對話模式')}</span>
+                <MessageSquare className="w-3 h-3 shrink-0" />
+                <span className="truncate">{t('mode_chat_short', '對話')}</span>
               </button>
 
               <button
                 type="button"
                 onClick={() => onToggleMode?.('code')}
-                className={`py-1 px-2 rounded-md text-xs font-medium flex items-center justify-center gap-1.5 transition-colors ${
+                className={`py-1 px-1.5 rounded-md text-[11px] font-medium flex items-center justify-center gap-1 transition-colors ${
                   mode === 'code'
                     ? 'bg-[#242429] text-zinc-100 shadow-sm'
                     : 'text-zinc-400 hover:text-zinc-200'
                 }`}
                 title={t('mode_code', 'Code 模式 (Aether Code)')}
               >
-                <Terminal className="w-3.5 h-3.5" />
-                <span>{t('code_mode', 'Code 模式')}</span>
+                <Terminal className="w-3 h-3 shrink-0" />
+                <span className="truncate">Code</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => onToggleMode?.('computer')}
+                className={`py-1 px-1.5 rounded-md text-[11px] font-medium flex items-center justify-center gap-1 transition-colors ${
+                  mode === 'computer'
+                    ? 'bg-violet-500/20 text-violet-100 border border-violet-500/30 shadow-sm'
+                    : 'text-zinc-400 hover:text-zinc-200'
+                }`}
+                title={t('mode_computer', '電腦操控模式 (Aether Computer)')}
+              >
+                <Monitor className="w-3 h-3 shrink-0" />
+                <span className="truncate">{t('mode_computer_short', '電腦')}</span>
               </button>
             </div>
           </div>
@@ -463,6 +500,105 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   </div>
                 )}
               </div>
+            </div>
+          )}
+
+          {/* Computer Control Hub */}
+          {mode === 'computer' && (
+            <div className="mx-2.5 mb-2 p-2 rounded-lg bg-[#161619] border border-violet-500/25 space-y-2 animate-in fade-in duration-150">
+              <div className="flex items-center justify-between text-[11px] font-medium text-violet-200 px-0.5">
+                <span className="flex items-center gap-1.5">
+                  <Monitor className="w-3.5 h-3.5 text-violet-400" />
+                  <span>{t('computer_mode_short', '電腦操控')}</span>
+                </span>
+                <span className="text-[10px] font-mono text-zinc-500">Failsafe (0,0)</span>
+              </div>
+
+              <div className="grid grid-cols-3 gap-1">
+                <button
+                  type="button"
+                  onClick={() => onComputerExecutionModeChange?.('confirm')}
+                  className={`py-1 px-1 rounded text-center transition-colors border ${
+                    computerExecutionMode === 'confirm'
+                      ? 'bg-amber-500/15 text-amber-200 border-amber-500/35 font-medium'
+                      : 'bg-[#111113] text-zinc-400 hover:text-zinc-200 border-transparent'
+                  }`}
+                  title={t('computer_mode_confirm_tip', '每次變更操作前先呈現預覽並等待確認')}
+                >
+                  <div className="text-[10px] flex items-center justify-center gap-1">
+                    <ShieldCheck className="w-3 h-3" />
+                    <span>{t('computer_mode_confirm', '確認')}</span>
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onComputerExecutionModeChange?.('auto')}
+                  className={`py-1 px-1 rounded text-center transition-colors border ${
+                    computerExecutionMode === 'auto'
+                      ? 'bg-emerald-500/15 text-emerald-200 border-emerald-500/35 font-medium'
+                      : 'bg-[#111113] text-zinc-400 hover:text-zinc-200 border-transparent'
+                  }`}
+                  title={t('computer_mode_auto_tip', '自動執行一般操作，高風險指令仍需確認')}
+                >
+                  <div className="text-[10px] flex items-center justify-center gap-1">
+                    <Zap className="w-3 h-3" />
+                    <span>{t('computer_mode_auto', '自動')}</span>
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onComputerExecutionModeChange?.('observe')}
+                  className={`py-1 px-1 rounded text-center transition-colors border ${
+                    computerExecutionMode === 'observe'
+                      ? 'bg-sky-500/15 text-sky-200 border-sky-500/35 font-medium'
+                      : 'bg-[#111113] text-zinc-400 hover:text-zinc-200 border-transparent'
+                  }`}
+                  title={t('computer_mode_observe_tip', '僅允許唯讀截圖與系統檢視，禁止任何操作')}
+                >
+                  <div className="text-[10px] flex items-center justify-center gap-1">
+                    <Eye className="w-3 h-3" />
+                    <span>{t('computer_mode_observe', '觀察')}</span>
+                  </div>
+                </button>
+              </div>
+
+              <div className="grid grid-cols-2 gap-1">
+                {onToggleComputerMonitor && (
+                  <button
+                    type="button"
+                    onClick={onToggleComputerMonitor}
+                    className={`py-1.5 px-2 rounded-md text-[11px] flex items-center justify-center gap-1.5 transition-colors border ${
+                      isComputerMonitorOpen
+                        ? 'bg-violet-500/15 text-violet-200 border-violet-500/35 font-medium'
+                        : 'bg-[#0E0E10] text-zinc-400 hover:text-zinc-100 border-white/[0.07]'
+                    }`}
+                  >
+                    <Monitor className="w-3 h-3" />
+                    <span>{t('computer_monitor_short', '螢幕監看')}</span>
+                  </button>
+                )}
+                {onOpenSecuritySettings && (
+                  <button
+                    type="button"
+                    onClick={onOpenSecuritySettings}
+                    className="py-1.5 px-2 rounded-md text-[11px] flex items-center justify-center gap-1.5 bg-[#0E0E10] text-zinc-400 hover:text-zinc-100 border border-white/[0.07] transition-colors"
+                  >
+                    <ShieldCheck className="w-3 h-3" />
+                    <span>{t('computer_safety_btn', '安全設定')}</span>
+                  </button>
+                )}
+              </div>
+
+              {isStreaming && onEmergencyStop && (
+                <button
+                  type="button"
+                  onClick={onEmergencyStop}
+                  className="w-full py-1.5 px-2 rounded-md bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/40 text-rose-200 text-[11px] font-semibold flex items-center justify-center gap-1.5 animate-pulse"
+                >
+                  <OctagonAlert className="w-3.5 h-3.5 text-rose-400" />
+                  <span>{t('computer_emergency_stop_short', '緊急停止')}</span>
+                </button>
+              )}
             </div>
           )}
 
@@ -628,7 +764,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                               {t('sessions_chat_empty', '尚無一般對話紀錄')}
                             </div>
                           ) : (
-                            chatSessions.map(s => renderSessionRow(s, false))
+                            chatSessions.map(s => renderSessionRow(s, 'chat'))
                           )}
                         </div>
                       )}
@@ -662,7 +798,41 @@ export const Sidebar: React.FC<SidebarProps> = ({
                               {t('sessions_code_empty', '尚無 Code 對話紀錄')}
                             </div>
                           ) : (
-                            codeSessions.map(s => renderSessionRow(s, true))
+                            codeSessions.map(s => renderSessionRow(s, 'code'))
+                          )}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Computer Control Sessions Group */}
+                    <div className="pt-1.5 border-t border-white/[0.06]">
+                      <div className="flex items-center justify-between px-1.5 py-1">
+                        <button
+                          type="button"
+                          onClick={() => setIsComputerGroupOpen(v => !v)}
+                          className="flex items-center gap-1.5 text-[11px] font-medium text-violet-300/90 hover:text-violet-200 transition-colors"
+                        >
+                          <Monitor className="w-3 h-3 text-violet-400" />
+                          <span>{t('sessions_computer_tab', '電腦操控')} ({computerSessions.length})</span>
+                          <ChevronDown className={`w-3 h-3 transition-transform ${isComputerGroupOpen ? '' : '-rotate-90'}`} />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onNewSession('computer')}
+                          className="p-0.5 rounded text-zinc-500 hover:text-violet-200 hover:bg-white/[0.06]"
+                          title={t('new_computer_session', '開啟電腦操控')}
+                        >
+                          <Plus className="w-3 h-3" />
+                        </button>
+                      </div>
+                      {isComputerGroupOpen && (
+                        <div className="space-y-0.5">
+                          {computerSessions.length === 0 ? (
+                            <div className="px-2.5 py-2 text-[11px] text-zinc-600">
+                              {t('sessions_computer_empty', '尚無電腦操控紀錄')}
+                            </div>
+                          ) : (
+                            computerSessions.map(s => renderSessionRow(s, 'computer'))
                           )}
                         </div>
                       )}

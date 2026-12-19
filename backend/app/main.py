@@ -23,6 +23,22 @@ from backend.app.tools.registry import registry
 from backend.app.llm.provider import UnifiedLLMClient, ModelConfig
 from backend.app.agent.core import AgentOrchestrator
 from backend.app.coding.agent import CodingAgent, resolve_approval, request_stop
+from backend.app.computer import (
+    ComputerAgent,
+    ComputerToolset,
+    DisplayUnavailableError,
+    active_session_ids as active_computer_sessions,
+    capture_screen as computer_capture_screen,
+    delete_session_captures,
+    emergency_stop_all as emergency_stop_computer,
+    get_active_window as computer_active_window,
+    get_capabilities as computer_capabilities,
+    get_capture_path as computer_capture_path,
+    get_computer_config,
+    request_stop as request_computer_stop,
+    resolve_approval as resolve_computer_approval,
+    save_computer_config,
+)
 from backend.app.services.telegram_bridge import telegram_bridge
 from backend.app.services import access, desktop_session, ollama_manager
 
@@ -68,6 +84,10 @@ async def lifespan(app: FastAPI):
     desktop_watch.cancel()
     if ollama_start and not ollama_start.done():
         ollama_start.cancel()
+    try:
+        emergency_stop_computer()
+    except Exception as e:
+        print(f"[ComputerControl] Shutdown warning: {e}")
     # Stop background coding servers & the Ollama this app started; frees ports & GPU memory
     try:
         from backend.app.coding.tools import stop_all_background_processes
@@ -195,8 +215,13 @@ class ChatRequest(BaseModel):
     mode: Optional[str] = "chat"
     project: Optional[str] = None
     code_execution_mode: Optional[str] = "auto"
+    computer_execution_mode: Optional[str] = "confirm"
     language: Optional[str] = "zh-TW"
     speed_boost: bool = False
+
+class ComputerPreviewPayload(BaseModel):
+    monitor: int = 0
+    grid: Optional[bool] = None
 
 class ProjectCreatePayload(BaseModel):
     name: str
@@ -523,17 +548,17 @@ async def generate_ai_session_title(session_id: str, prompt_snippet: str, config
 
 # Chat Streaming Endpoint (SSE)
 @app.post("/api/chat/stream")
-async def chat_stream(request: ChatRequest):
+async def chat_stream(request: ChatRequest, raw_request: Request):
     # Determine session
-    req_mode = "code" if request.mode == "code" else "chat"
+    req_mode = request.mode if request.mode in ("chat", "code", "computer") else "chat"
     req_project = (request.project or "") if req_mode == "code" else ""
+    default_title = "開啟電腦操控" if req_mode == "computer" else ("開啟 Code 對話" if req_mode == "code" else "新對話")
     session_id = request.session_id
     needs_ai_title = False
     if not session_id:
         needs_ai_title = True
-        title = "開啟 Code 對話" if req_mode == "code" else "新對話"
         new_sess = db.create_session(
-            title=title,
+            title=default_title,
             persona_id=request.persona_id or "assistant",
             mode=req_mode,
             project=req_project,
@@ -544,9 +569,8 @@ async def chat_stream(request: ChatRequest):
         sess = db.get_session(session_id)
         if not sess:
             needs_ai_title = True
-            title = "開啟 Code 對話" if req_mode == "code" else "新對話"
             db.create_session(
-                title=title,
+                title=default_title,
                 persona_id=request.persona_id or "assistant",
                 session_id=session_id,
                 mode=req_mode,
@@ -555,8 +579,26 @@ async def chat_stream(request: ChatRequest):
         else:
             if sess.get("mode") != req_mode or (req_mode == "code" and req_project and sess.get("project") != req_project):
                 db.update_session(session_id, mode=req_mode, project=req_project if req_mode == "code" else None)
-            if sess.get("title") in ("新對話", "開啟新對話", "開啟 Code 對話", "New Session", "新会话") or not sess.get("title"):
+            if sess.get("title") in ("新對話", "開啟新對話", "開啟 Code 對話", "開啟電腦操控", "New Session", "新会话") or not sess.get("title"):
                 needs_ai_title = True
+
+    if req_mode == "computer":
+        cc_cfg = get_computer_config()
+        if not cc_cfg.get("enabled", True):
+            async def disabled_computer_gen():
+                yield {"event": "session_info", "data": json.dumps({"session_id": session_id}, ensure_ascii=False)}
+                yield {"event": "error", "data": json.dumps({"error": "❌ 電腦全域操控目前已在「設定 → 安全」中停用。"}, ensure_ascii=False)}
+            return EventSourceResponse(disabled_computer_gen())
+        if not _is_local_request(raw_request) and not cc_cfg.get("allow_remote", False):
+            async def remote_blocked_gen():
+                yield {"event": "session_info", "data": json.dumps({"session_id": session_id}, ensure_ascii=False)}
+                yield {
+                    "event": "error",
+                    "data": json.dumps({
+                        "error": "❌ 基於安全防護，遠端連線預設禁止操控本機電腦。若確有需求，請在本機端開啟「設定 → 外網與操控安全」授權遠端電腦操控。"
+                    }, ensure_ascii=False)
+                }
+            return EventSourceResponse(remote_blocked_gen())
 
     # Determine Model Config
     if request.model_config_override:
@@ -609,13 +651,13 @@ async def chat_stream(request: ChatRequest):
             }
         return EventSourceResponse(no_model_generator())
 
-    # Code Mode Context Window Expansion & Max Tokens Relaxation
-    if request.mode == "code":
+    # Code & Computer Mode Context Window Expansion & Max Tokens Relaxation
+    if req_mode in ("code", "computer"):
         cw = active_config.context_window or (8192 if active_config.provider == "ollama" else 16384)
         mt = active_config.max_tokens or 4096
         if active_config.provider == "ollama":
             # Keep the user's num_ctx (validated by the hardware check in Settings): changing num_ctx
-            # between chat and code mode forces Ollama to reload the whole model on every switch.
+            # between chat and code/computer mode forces Ollama to reload the whole model on every switch.
             active_config.context_window = max(cw, 4096)
             active_config.max_tokens = min(max(mt, 4096), active_config.context_window)
         else:
@@ -626,7 +668,7 @@ async def chat_stream(request: ChatRequest):
     if effective_speed_boost != getattr(active_config, "speed_boost", False):
         active_config = active_config.model_copy(update={"speed_boost": effective_speed_boost})
 
-    if request.mode == "code":
+    if req_mode == "code":
         # Code mode runs the dedicated autonomous coding agent (own tools, transcript and approvals)
         coding_agent = CodingAgent(
             config=active_config,
@@ -643,6 +685,23 @@ async def chat_stream(request: ChatRequest):
                 user_message_id=request.user_message_id,
                 assistant_message_id=request.assistant_message_id,
                 images=request.images
+            )
+    elif req_mode == "computer":
+        cc_cfg = get_computer_config()
+        computer_agent = ComputerAgent(
+            config=active_config,
+            session_id=session_id,
+            execution_mode=request.computer_execution_mode or cc_cfg.get("default_execution_mode", "confirm"),
+            language=request.language or "zh-TW",
+            speed_boost=effective_speed_boost,
+        )
+
+        def run_agent():
+            return computer_agent.run_stream(
+                user_prompt=request.message,
+                user_message_id=request.user_message_id,
+                assistant_message_id=request.assistant_message_id,
+                images=request.images,
             )
     else:
         orchestrator = AgentOrchestrator(
@@ -720,6 +779,124 @@ async def code_stop(session_id: str):
 @app.delete("/api/code/session/{session_id}")
 async def code_reset(session_id: str):
     db.delete_agent_session(session_id)
+    return {"status": "reset"}
+
+# ================= Computer Control API =================
+
+@app.get("/api/computer/capabilities")
+async def computer_get_capabilities(request: Request):
+    caps = await asyncio.to_thread(computer_capabilities)
+    return {
+        **caps,
+        "config": get_computer_config(),
+        "active_sessions": active_computer_sessions(),
+        "is_local": _is_local_request(request),
+    }
+
+@app.get("/api/computer/config")
+async def computer_get_config(request: Request):
+    return {**get_computer_config(), "is_local": _is_local_request(request)}
+
+@app.post("/api/computer/config")
+async def computer_save_config(payload: Dict[str, Any], request: Request):
+    try:
+        updated = save_computer_config(payload, is_local=_is_local_request(request))
+    except PermissionError as e:
+        raise HTTPException(status_code=403, detail=str(e))
+    return {**updated, "is_local": _is_local_request(request)}
+
+@app.get("/api/computer/tools")
+async def list_computer_tools():
+    disabled = set(db.get_setting("disabled_computer_tools") or [])
+    toolset = ComputerToolset(session_id="_list", state={})
+    return [
+        {
+            "name": spec.name,
+            "description": spec.description,
+            "parameters": list(spec.parameters.keys()),
+            "required": spec.required,
+            "mutating_mode": spec.mutating_mode,
+            "mutating": spec.mutating_mode != "read_only",
+            "enabled": spec.name not in disabled,
+        }
+        for spec in toolset.specs.values()
+    ]
+
+@app.post("/api/computer/tools/{name}/toggle")
+async def toggle_computer_tool(name: str, payload: ToolToggle):
+    if name not in ComputerToolset(session_id="_list", state={}).specs:
+        raise HTTPException(status_code=404, detail=f"Unknown computer tool: {name}")
+    disabled = set(db.get_setting("disabled_computer_tools") or [])
+    if payload.enabled:
+        disabled.discard(name)
+    else:
+        disabled.add(name)
+    db.set_setting("disabled_computer_tools", sorted(disabled))
+    return {"name": name, "enabled": payload.enabled}
+
+@app.post("/api/computer/preview")
+async def computer_preview(request: Request, payload: Optional[ComputerPreviewPayload] = None):
+    cc_cfg = get_computer_config()
+    if not cc_cfg.get("enabled", True):
+        raise HTTPException(status_code=403, detail="Computer control is disabled")
+    if not _is_local_request(request) and not cc_cfg.get("allow_remote", False):
+        raise HTTPException(status_code=403, detail="Remote computer control is disabled")
+    monitor = payload.monitor if payload else 0
+    grid = cc_cfg.get("show_coordinate_grid", True) if (payload is None or payload.grid is None) else bool(payload.grid)
+    try:
+        shot = await asyncio.to_thread(
+            computer_capture_screen,
+            session_id="preview",
+            monitor=monitor,
+            max_width=int(cc_cfg.get("screenshot_max_width", 1280)),
+            grid=grid,
+        )
+        aw = await asyncio.to_thread(computer_active_window)
+        return {
+            "success": True,
+            "display_available": True,
+            "screenshot_url": shot["url"],
+            "capture_id": shot["capture_id"],
+            "image_width": shot["image_width"],
+            "image_height": shot["image_height"],
+            "screen_width": shot["screen_width"],
+            "screen_height": shot["screen_height"],
+            "cursor_x": shot.get("cursor_x"),
+            "cursor_y": shot.get("cursor_y"),
+            "active_window": aw,
+        }
+    except DisplayUnavailableError as e:
+        return {"success": False, "display_available": False, "error": str(e)}
+    except Exception as e:
+        return {"success": False, "display_available": False, "error": str(e)}
+
+@app.get("/api/computer/screenshot/{capture_id}")
+async def computer_get_screenshot(capture_id: str):
+    path = computer_capture_path(capture_id)
+    if not path:
+        raise HTTPException(status_code=404, detail="Screenshot not found")
+    mt = "image/png" if path.suffix.lower() == ".png" else "image/jpeg"
+    return FileResponse(str(path), media_type=mt, headers=USER_FILE_HEADERS)
+
+@app.post("/api/computer/approve")
+async def computer_approve(payload: CodeApprovalPayload):
+    if not resolve_computer_approval(payload.request_id, payload.approved, payload.feedback or ""):
+        raise HTTPException(status_code=404, detail="No pending approval with this id")
+    return {"status": "ok"}
+
+@app.post("/api/computer/stop/{session_id}")
+async def computer_stop(session_id: str):
+    return {"status": "stopping" if request_computer_stop(session_id) else "idle"}
+
+@app.post("/api/computer/emergency-stop")
+async def computer_emergency_stop():
+    stopped = emergency_stop_computer()
+    return {"status": "stopped", "stopped_sessions": stopped}
+
+@app.delete("/api/computer/session/{session_id}")
+async def computer_reset(session_id: str):
+    db.delete_agent_session(session_id)
+    delete_session_captures(session_id)
     return {"status": "reset"}
 
 # ================= Image & video generation =================
@@ -843,7 +1020,7 @@ async def list_sessions():
 
 @app.post("/api/sessions")
 async def create_session(data: SessionCreate):
-    req_mode = "code" if data.mode == "code" else "chat"
+    req_mode = data.mode if data.mode in ("chat", "code", "computer") else "chat"
     return db.create_session(
         title=data.title or "新對話",
         persona_id=data.persona_id or "assistant",
@@ -2563,6 +2740,8 @@ if (FRONTEND_DIST / "assets").exists():
 
 @app.get("/{full_path:path}")
 async def serve_spa(full_path: str):
+    if full_path == "api" or full_path.startswith("api/"):
+        raise HTTPException(status_code=404, detail="API endpoint not found")
     if not FRONTEND_DIST.exists():
         raise HTTPException(status_code=404, detail="Frontend dist not built yet. Run 'npm run build' in frontend/.")
     if full_path:

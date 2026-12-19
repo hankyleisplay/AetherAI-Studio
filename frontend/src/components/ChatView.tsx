@@ -25,9 +25,16 @@ import {
   Settings2,
   MessageSquare,
   BrainCircuit,
-  Zap
+  Zap,
+  Monitor,
+  ShieldCheck,
+  Eye,
+  OctagonAlert,
+  AppWindow,
+  HardDrive,
+  Activity
 } from 'lucide-react';
-import { Message, AgentState, Persona, ModelConfig, CodeExecutionMode } from '../types';
+import { Message, AgentState, Persona, ModelConfig, CodeExecutionMode, AppMode, ComputerExecutionMode } from '../types';
 import { MessageItem } from './MessageItem';
 import { useI18n } from '../i18n/I18nContext';
 
@@ -53,20 +60,25 @@ interface ChatViewProps {
   onTemperatureChange?: (temp: number) => void;
   personas?: Persona[];
   activePersona?: Persona;
-  mode?: 'chat' | 'code';
-  onToggleMode?: (m: 'chat' | 'code') => void;
+  mode?: AppMode;
+  onToggleMode?: (m: AppMode) => void;
   activeProject?: string | null;
   codeExecutionMode?: CodeExecutionMode;
   onCodeExecutionModeChange?: (mode: CodeExecutionMode) => void;
   onOpenNewProject?: () => void;
   isTerminalOpen?: boolean;
   onToggleTerminal?: () => void;
+  computerExecutionMode?: ComputerExecutionMode;
+  onComputerExecutionModeChange?: (mode: ComputerExecutionMode) => void;
+  isComputerMonitorOpen?: boolean;
+  onToggleComputerMonitor?: () => void;
+  onEmergencyStop?: () => void;
   modelConfig?: ModelConfig;
   availableModels?: string[];
   isProbingModels?: boolean;
   onSelectModel?: (model: string) => void;
   onRefreshModels?: () => void;
-  onOpenSettings?: (tab?: 'model' | 'telegram' | 'tools') => void;
+  onOpenSettings?: (tab?: 'model' | 'telegram' | 'tools' | 'security') => void;
   enableThinking?: boolean;
   onToggleThinking?: () => void;
   speedBoost?: boolean;
@@ -96,6 +108,11 @@ export const ChatView: React.FC<ChatViewProps> = ({
   onOpenNewProject,
   isTerminalOpen = false,
   onToggleTerminal,
+  computerExecutionMode = 'confirm',
+  onComputerExecutionModeChange,
+  isComputerMonitorOpen = false,
+  onToggleComputerMonitor,
+  onEmergencyStop,
   modelConfig,
   availableModels = [],
   isProbingModels = false,
@@ -584,6 +601,34 @@ export const ChatView: React.FC<ChatViewProps> = ({
     }
   ];
 
+  const computerSuggestions = [
+    {
+      icon: <Monitor className="w-4 h-4 text-violet-400 group-hover:text-violet-200 transition-colors" />,
+      title: t('comp_sugg_1_title', '擷取桌面並分析目前視窗'),
+      desc: t('comp_sugg_1_desc', '截圖辨識畫面內容、作用中視窗與可點擊的 UI 元件'),
+      prompt: t('comp_sugg_1_prompt', '請擷取目前的桌面畫面，並列出作用中視窗與螢幕上可見的主要應用程式和可操作項目。')
+    },
+    {
+      icon: <Activity className="w-4 h-4 text-violet-400 group-hover:text-violet-200 transition-colors" />,
+      title: t('comp_sugg_2_title', '系統效能與背景程序健檢'),
+      desc: t('comp_sugg_2_desc', '即時檢視 CPU、記憶體、磁碟空間與高耗能程序'),
+      prompt: t('comp_sugg_2_prompt', '請檢查我這台電腦目前的 CPU、記憶體、硬碟剩餘空間與記憶體佔用前 10 名的處理程序，給我一份簡明健檢報告。')
+    },
+    {
+      icon: <HardDrive className="w-4 h-4 text-violet-400 group-hover:text-violet-200 transition-colors" />,
+      title: t('comp_sugg_3_title', '檢視與整理下載／桌面檔案'),
+      desc: t('comp_sugg_3_desc', '安全盤點 Desktop 與 Downloads 檔案分類與空間占用'),
+      prompt: t('comp_sugg_3_prompt', '請先幫我列出桌面 (Desktop) 與下載 (Downloads) 資料夾的檔案清單並分類統計，先不要刪除或移動任何檔案，等我確認整理方案。')
+    },
+    {
+      icon: <AppWindow className="w-4 h-4 text-violet-400 group-hover:text-violet-200 transition-colors" />,
+      title: t('comp_sugg_4_title', '啟動應用程式或網頁自動化'),
+      desc: t('comp_sugg_4_desc', '開啟記事本／瀏覽器並透過視覺與鍵鼠操控協助操作'),
+      prompt: t('comp_sugg_4_prompt', '請幫我開啟記事本 (Notepad)，並在裡面輸入今日待辦事項清單範本後截圖確認畫面。')
+    }
+  ];
+
+  const activeSuggestions = mode === 'computer' ? computerSuggestions : suggestions;
   const canSend = Boolean(inputText.trim() || uploadedFile || attachedImages.length > 0);
 
   return (
@@ -597,23 +642,49 @@ export const ChatView: React.FC<ChatViewProps> = ({
         {messages.length === 0 ? (
           /* Minimalist Obsidian Welcome Screen */
           <div className="h-full flex flex-col items-center justify-center max-w-2xl mx-auto text-center px-4 py-8">
-            <div className="w-11 h-11 rounded-xl bg-[#111113] border border-white/[0.08] flex items-center justify-center mb-5">
-              <svg viewBox="0 0 24 24" fill="none" className="w-6 h-6 text-zinc-300" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M4 19L10.2 5.2C10.9 3.6 13.1 3.6 13.8 5.2L20 19" />
-                <path d="M7.5 14.5C9.8 13.2 14.2 13.2 16.5 14.5" />
-              </svg>
+            <div className={`w-11 h-11 rounded-xl bg-[#111113] border flex items-center justify-center mb-5 ${
+              mode === 'computer' ? 'border-violet-500/35' : 'border-white/[0.08]'
+            }`}>
+              {mode === 'computer' ? (
+                <Monitor className="w-6 h-6 text-violet-300" />
+              ) : (
+                <svg viewBox="0 0 24 24" fill="none" className="w-6 h-6 text-zinc-300" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M4 19L10.2 5.2C10.9 3.6 13.1 3.6 13.8 5.2L20 19" />
+                  <path d="M7.5 14.5C9.8 13.2 14.2 13.2 16.5 14.5" />
+                </svg>
+              )}
             </div>
 
             <h2 className="text-2xl md:text-[28px] font-medium tracking-tight text-zinc-100 mb-2">
-              {t('brand_name', 'Aether AI Studio')}
+              {mode === 'computer'
+                ? t('computer_welcome_title', 'Aether 電腦全域操控')
+                : t('brand_name', 'Aether AI Studio')}
             </h2>
-            <p className="text-[13px] text-zinc-500 max-w-md mb-8 leading-relaxed">
-              {t('system_desc', '已就緒支援 Ollama 本地開源模型與各主流雲端 LLM 引擎。')}
+            <p className="text-[13px] text-zinc-500 max-w-md mb-5 leading-relaxed">
+              {mode === 'computer'
+                ? t('computer_welcome_desc', 'AI 可透過螢幕視覺、鍵鼠模擬、視窗管理與主機終端操控整台電腦，並內建操作前預覽確認、角落 Failsafe 與緊急停止保護。')
+                : t('system_desc', '已就緒支援 Ollama 本地開源模型與各主流雲端 LLM 引擎。')}
             </p>
+
+            {mode === 'computer' && (
+              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-violet-500/10 border border-violet-500/25 text-[11px] text-violet-200 mb-6">
+                <ShieldCheck className="w-3.5 h-3.5 text-violet-300" />
+                <span>
+                  {t('computer_welcome_safety_badge', '目前安全模式：{mode} · 滑鼠移至左上角 (0,0) 可隨時緊急中止').replace(
+                    '{mode}',
+                    computerExecutionMode === 'confirm'
+                      ? t('computer_mode_confirm', '確認')
+                      : computerExecutionMode === 'auto'
+                        ? t('computer_mode_auto', '自動')
+                        : t('computer_mode_observe', '觀察')
+                  )}
+                </span>
+              </div>
+            )}
 
             {/* Quick Suggestion Cards */}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 w-full text-left">
-              {suggestions.map((s, idx) => (
+              {activeSuggestions.map((s, idx) => (
                 <button
                   key={idx}
                   onClick={() => onSendMessage(s.prompt)}
@@ -713,7 +784,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
           {/* Top Context Strip inside Outer Tray */}
           <div className="px-2 py-1 flex items-center justify-between gap-2 text-xs text-zinc-400 flex-wrap">
             <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
-              {/* Segmented Mode Switcher: Chat | Code */}
+              {/* Segmented Mode Switcher: Chat | Code | Computer */}
               {onToggleMode ? (
                 <div className="flex items-center gap-0.5 bg-[#18181B] border border-white/[0.07] rounded-md p-0.5">
                   <button
@@ -740,11 +811,30 @@ export const ChatView: React.FC<ChatViewProps> = ({
                     <Terminal className="w-3 h-3" />
                     <span>Code</span>
                   </button>
+                  <button
+                    type="button"
+                    onClick={() => onToggleMode('computer')}
+                    className={`flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium transition-colors ${
+                      mode === 'computer'
+                        ? 'bg-violet-500/20 text-violet-100 border border-violet-500/30'
+                        : 'text-zinc-500 hover:text-zinc-200'
+                    }`}
+                    title={t('mode_computer', '電腦操控模式 (Aether Computer)')}
+                  >
+                    <Monitor className="w-3 h-3" />
+                    <span>{t('mode_computer_short', '電腦')}</span>
+                  </button>
                 </div>
               ) : (
                 <span className="flex items-center gap-1.5 px-2 py-1 text-[11px] text-zinc-400">
                   <MessageSquare className="w-3.5 h-3.5 text-zinc-500" />
-                  <span>{mode === 'code' ? t('code_mode', 'Code 模式') : t('mode_chat_short', '對話')}</span>
+                  <span>
+                    {mode === 'code'
+                      ? t('code_mode', 'Code 模式')
+                      : mode === 'computer'
+                        ? t('computer_mode_short', '電腦操控')
+                        : t('mode_chat_short', '對話')}
+                  </span>
                 </span>
               )}
 
@@ -801,6 +891,79 @@ export const ChatView: React.FC<ChatViewProps> = ({
                     >
                       <Terminal className="w-3 h-3" />
                       <span>{isTerminalOpen ? t('terminal_collapse', '收合終端') : t('terminal_expand', '終端機')}</span>
+                    </button>
+                  )}
+                </>
+              )}
+
+              {/* Computer Control Mode Inline Controls */}
+              {mode === 'computer' && (
+                <>
+                  <span className="text-zinc-700 select-none">|</span>
+                  <div className="flex items-center gap-0.5 bg-[#18181B] border border-white/[0.07] rounded-md p-0.5">
+                    {(['confirm', 'auto', 'observe'] as ComputerExecutionMode[]).map((m) => (
+                      <button
+                        key={m}
+                        type="button"
+                        onClick={() => onComputerExecutionModeChange?.(m)}
+                        className={`px-1.5 py-0.5 rounded text-[10px] font-medium flex items-center gap-1 transition-colors ${
+                          computerExecutionMode === m
+                            ? m === 'confirm'
+                              ? 'bg-amber-500/20 text-amber-200'
+                              : m === 'auto'
+                                ? 'bg-emerald-500/20 text-emerald-200'
+                                : 'bg-sky-500/20 text-sky-200'
+                            : 'text-zinc-500 hover:text-zinc-300'
+                        }`}
+                        title={
+                          m === 'confirm'
+                            ? t('computer_mode_confirm_tip', '每次變更操作前先呈現預覽並等待確認')
+                            : m === 'auto'
+                              ? t('computer_mode_auto_tip', '自動執行一般操作，高風險指令仍需確認')
+                              : t('computer_mode_observe_tip', '僅允許唯讀截圖與系統檢視，禁止任何操作')
+                        }
+                      >
+                        {m === 'confirm' ? (
+                          <ShieldCheck className="w-2.5 h-2.5" />
+                        ) : m === 'auto' ? (
+                          <Zap className="w-2.5 h-2.5" />
+                        ) : (
+                          <Eye className="w-2.5 h-2.5" />
+                        )}
+                        <span>
+                          {m === 'confirm'
+                            ? t('computer_mode_confirm', '確認')
+                            : m === 'auto'
+                              ? t('computer_mode_auto', '自動')
+                              : t('computer_mode_observe', '觀察')}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+
+                  {onToggleComputerMonitor && (
+                    <button
+                      type="button"
+                      onClick={onToggleComputerMonitor}
+                      className={`flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium transition-colors border ${
+                        isComputerMonitorOpen
+                          ? 'bg-violet-500/15 text-violet-200 border-violet-500/35'
+                          : 'text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.05] border-transparent'
+                      }`}
+                    >
+                      <Monitor className="w-3 h-3" />
+                      <span>{t('computer_monitor_short', '螢幕監看')}</span>
+                    </button>
+                  )}
+
+                  {isStreaming && onEmergencyStop && (
+                    <button
+                      type="button"
+                      onClick={onEmergencyStop}
+                      className="flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-semibold bg-rose-500/20 hover:bg-rose-500/30 text-rose-200 border border-rose-500/40 animate-pulse"
+                    >
+                      <OctagonAlert className="w-3 h-3 text-rose-400" />
+                      <span>{t('computer_emergency_stop_short', '緊急停止')}</span>
                     </button>
                   )}
                 </>
@@ -980,7 +1143,9 @@ export const ChatView: React.FC<ChatViewProps> = ({
                   ? t('placeholder_attached_images', '已附加 {count} 張圖像，按 Enter 發送進行多模態分析...').replace('{count}', String(attachedImages.length))
                   : uploadedFile
                     ? t('placeholder_attached_file', '已附加「{name}」，按 Enter 發送或輸入分析要求...').replace('{name}', uploadedFile.name)
-                    : t('chat_placeholder', '輸入指令、問題，或貼上截圖 / 拖曳檔案至此...')
+                    : mode === 'computer'
+                      ? t('computer_placeholder', '輸入要讓 AI 操控電腦執行的任務，例如：截圖檢查畫面、開啟軟體、整理桌面檔案或執行系統命令...')
+                      : t('chat_placeholder', '輸入指令、問題，或貼上截圖 / 拖曳檔案至此...')
               }
               disabled={isStreaming}
               className="w-full bg-transparent px-3.5 pt-3 pb-1.5 text-sm text-zinc-100 placeholder-zinc-500 focus:outline-none resize-none max-h-80 overflow-y-auto leading-relaxed whitespace-pre-wrap selection:bg-white/20"

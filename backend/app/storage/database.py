@@ -184,7 +184,7 @@ class Database:
         project: str = "",
     ) -> Dict[str, Any]:
         session_id = session_id or str(uuid.uuid4())
-        safe_mode = mode if mode in ("chat", "code") else "chat"
+        safe_mode = mode if mode in ("chat", "code", "computer") else "chat"
         safe_project = project or ""
         now = datetime.now().isoformat()
         with self.get_connection() as conn:
@@ -237,7 +237,7 @@ class Database:
             fields["title"] = title
         if persona_id is not None:
             fields["persona_id"] = persona_id
-        if mode in ("chat", "code"):
+        if mode in ("chat", "code", "computer"):
             fields["mode"] = mode
         if project is not None:
             fields["project"] = project
@@ -254,6 +254,11 @@ class Database:
             conn.execute("DELETE FROM agent_sessions WHERE session_id = ?", (session_id,))
             conn.execute("DELETE FROM sessions WHERE id = ?", (session_id,))
             conn.commit()
+        try:
+            from backend.app.computer.config import delete_session_captures
+            delete_session_captures(session_id)
+        except Exception:
+            pass
 
     # Generated media
     def _media_row(self, r) -> Dict[str, Any]:

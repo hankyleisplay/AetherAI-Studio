@@ -570,6 +570,8 @@ class UnifiedLLMClient:
         sanitized_messages = []
         for m in messages:
             m_copy = dict(m)
+            if "images" in m_copy and isinstance(m_copy["images"], list):
+                m_copy["images"] = [split_image_payload(img)[1] for img in m_copy["images"] if img]
             if "tool_calls" in m_copy and isinstance(m_copy["tool_calls"], list):
                 new_tcs = []
                 for tc in m_copy["tool_calls"]:
@@ -981,9 +983,18 @@ class UnifiedLLMClient:
         api_key = self.config.api_key or ""
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:streamGenerateContent?key={api_key}&alt=sse"
 
-        # Transform messages to Gemini format
+        # Transform messages to Gemini format (merging consecutive same-role turns)
         contents = []
         system_instruction = None
+
+        def _append_gemini(g_role: str, g_parts: List[Dict[str, Any]]):
+            if not g_parts:
+                return
+            if contents and contents[-1]["role"] == g_role:
+                contents[-1]["parts"].extend(g_parts)
+            else:
+                contents.append({"role": g_role, "parts": g_parts})
+
         for m in messages:
             role = m.get("role")
             text = m.get("content", "")
@@ -1008,17 +1019,15 @@ class UnifiedLLMClient:
                                 "args": args
                             }
                         })
-                if parts:
-                    contents.append({"role": "model", "parts": parts})
+                _append_gemini("model", parts)
             elif role == "tool":
-                contents.append({
-                    "role": "user",
-                    "parts": [{
-                        "text": f"[工具執行結果 (來自 {m.get('name', 'tool')} )]:\n{text}"
-                    }]
-                })
+                _append_gemini("user", [{
+                    "text": f"[工具執行結果 (來自 {m.get('name', 'tool')} )]:\n{text}"
+                }])
             else:
-                user_parts = [{"text": text}]
+                user_parts: List[Dict[str, Any]] = []
+                if text:
+                    user_parts.append({"text": text})
                 if m.get("images"):
                     for img in m["images"]:
                         media_type, clean_b64 = split_image_payload(img)
@@ -1028,7 +1037,9 @@ class UnifiedLLMClient:
                                 "data": clean_b64
                             }
                         })
-                contents.append({"role": "user", "parts": user_parts})
+                if not user_parts:
+                    user_parts.append({"text": " "})
+                _append_gemini("user", user_parts)
 
         temp = float(self.config.temperature if self.config.temperature is not None else 0.7)
         generation_cfg: Dict[str, Any] = {

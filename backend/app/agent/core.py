@@ -11,16 +11,17 @@ from backend.app.tools.registry import registry
 from backend.app.storage.database import db
 
 VISION_MODEL_KEYWORDS = [
-    "vl", "vision", "llava", "bakllava", "qwen2.5-vl", "qwen-vl", 
-    "minicpm-v", "llama3.2-vision", "moondream", "gemini", "gpt-4o", 
-    "gpt-4-vision", "claude-3", "gemma4", "gemma-4", "gemma3", "gemma-3",
-    "pixtral", "internvl", "paligemma"
+    "vl", "vision", "llava", "bakllava", "qwen2.5-vl", "qwen2.5vl", "qwen2-vl", "qwen3-vl", "qwen-vl",
+    "minicpm-v", "llama3.2-vision", "llama4", "llama-4", "moondream", "gemini", "gpt-4o", "gpt-4.1",
+    "gpt-5", "o3", "o4", "gpt-4-turbo", "gpt-4-vision", "claude-3", "claude-4", "claude-sonnet-4",
+    "claude-opus-4", "claude-haiku-4", "gemma4", "gemma-4", "gemma3", "gemma-3", "mistral-small3",
+    "pixtral", "internvl", "paligemma", "glm-4v", "kimi-vl", "phi-4-multimodal"
 ]
 
 def is_vision_model(model_name: str, provider: str = "") -> bool:
     name = (model_name or "").lower().strip()
     prov = (provider or "").lower().strip()
-    if prov in ["gemini"]:
+    if prov in ["gemini", "anthropic"]:
         return True
     base_name = name.split(":")[0]
     return any(k in name or k in base_name for k in VISION_MODEL_KEYWORDS)

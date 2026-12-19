@@ -14,7 +14,20 @@ import { ProjectModal } from './components/ProjectModal';
 import { PinLockModal } from './components/PinLockModal';
 import { MediaStudioModal } from './components/MediaStudioModal';
 import { OllamaSetupCard, OllamaSetupState, OllamaPullState } from './components/OllamaSetupCard';
-import { Session, Message, Persona, ModelConfig, ToolDefinition, AgentState, ToolCall, CodeExecutionMode } from './types';
+import { ComputerMonitorPanel } from './components/ComputerMonitorPanel';
+import {
+  Session,
+  Message,
+  Persona,
+  ModelConfig,
+  ToolDefinition,
+  AgentState,
+  ToolCall,
+  CodeExecutionMode,
+  AppMode,
+  ComputerExecutionMode,
+  ComputerScreenState
+} from './types';
 import { useI18n } from './i18n/I18nContext';
 
 export const App: React.FC = () => {
@@ -28,7 +41,7 @@ export const App: React.FC = () => {
   const [agentState, setAgentState] = useState<AgentState>('idle');
   const [isStreaming, setIsStreaming] = useState<boolean>(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState<boolean>(false);
-  const [settingsTab, setSettingsTab] = useState<'model' | 'telegram' | 'tools'>('model');
+  const [settingsTab, setSettingsTab] = useState<'model' | 'telegram' | 'tools' | 'security'>('model');
   // On phones the sidebar is a full-screen overlay, so start closed there
   const [isSidebarOpen, setIsSidebarOpen] = useState<boolean>(() => typeof window === 'undefined' || window.innerWidth >= 768);
   const [isPersonaModalOpen, setIsPersonaModalOpen] = useState<boolean>(false);
@@ -88,10 +101,11 @@ export const App: React.FC = () => {
     };
   }, []);
 
-  // Code Mode & Projects state
-  const [mode, setMode] = useState<'chat' | 'code'>(() => {
+  // Code, Computer Control & Projects state
+  const [mode, setMode] = useState<AppMode>(() => {
     try {
-      return (localStorage.getItem('aether_mode') as 'chat' | 'code') || 'chat';
+      const stored = localStorage.getItem('aether_mode');
+      return (stored === 'code' || stored === 'computer') ? stored : 'chat';
     } catch {
       return 'chat';
     }
@@ -110,6 +124,28 @@ export const App: React.FC = () => {
       localStorage.setItem('aether_code_exec_mode', m);
     } catch {}
   };
+  const [computerExecutionMode, setComputerExecutionMode] = useState<ComputerExecutionMode>(() => {
+    try {
+      const stored = localStorage.getItem('aether_computer_exec_mode');
+      return (stored === 'confirm' || stored === 'auto' || stored === 'observe') ? stored : 'confirm';
+    } catch {
+      return 'confirm';
+    }
+  });
+  const handleSetComputerExecutionMode = (m: ComputerExecutionMode) => {
+    setComputerExecutionMode(m);
+    try {
+      localStorage.setItem('aether_computer_exec_mode', m);
+    } catch {}
+  };
+  const [isComputerMonitorOpen, setIsComputerMonitorOpen] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('aether_mode') === 'computer' && typeof window !== 'undefined' && window.innerWidth >= 1024;
+    } catch {
+      return false;
+    }
+  });
+  const [computerScreen, setComputerScreen] = useState<ComputerScreenState | null>(null);
   const [projects, setProjects] = useState<any[]>([]);
   const [activeProject, setActiveProject] = useState<string | null>(null);
   const [isTerminalOpen, setIsTerminalOpen] = useState<boolean>(false);
@@ -179,10 +215,15 @@ export const App: React.FC = () => {
     return () => window.removeEventListener('aether:run-terminal', onRunInTerminal);
   }, []);
 
-  const handleToggleMode = (m: 'chat' | 'code') => {
+  const handleToggleMode = (m: AppMode) => {
     setMode(m);
-    if (m === 'chat') {
+    if (m !== 'code') {
       setIsTerminalOpen(false);
+    }
+    if (m !== 'computer') {
+      setIsComputerMonitorOpen(false);
+    } else if (typeof window !== 'undefined' && window.innerWidth >= 1024) {
+      setIsComputerMonitorOpen(true);
     }
     try {
       localStorage.setItem('aether_mode', m);
@@ -206,7 +247,7 @@ export const App: React.FC = () => {
     fetchProjects();
   }, []);
 
-  const handleOpenSettings = (tab: 'model' | 'telegram' | 'tools' = 'model') => {
+  const handleOpenSettings = (tab: 'model' | 'telegram' | 'tools' | 'security' = 'model') => {
     setSettingsTab(tab);
     setIsSettingsOpen(true);
   };
@@ -726,8 +767,9 @@ export const App: React.FC = () => {
 
   const handleSelectSession = async (id: string) => {
     setActiveSessionId(id);
+    setComputerScreen(null);
     const target = sessions.find(s => s.id === id);
-    if (target?.mode === 'code' || target?.mode === 'chat') {
+    if (target?.mode === 'code' || target?.mode === 'chat' || target?.mode === 'computer') {
       handleToggleMode(target.mode);
       if (target.mode === 'code' && target.project) {
         const exists = projects.some(p => p.name === target.project);
@@ -743,14 +785,16 @@ export const App: React.FC = () => {
     }
   };
 
-  const handleNewSession = async (overrideMode?: 'chat' | 'code') => {
+  const handleNewSession = async (overrideMode?: AppMode) => {
     const targetMode = overrideMode || mode;
     if (overrideMode && overrideMode !== mode) {
       handleToggleMode(overrideMode);
     }
     const defaultTitle = targetMode === 'code'
       ? t('new_code_session', '開啟 Code 對話')
-      : t('new_session', '開啟新對話');
+      : targetMode === 'computer'
+        ? t('new_computer_session', '開啟電腦操控')
+        : t('new_session', '開啟新對話');
     try {
       const res = await fetch('/api/sessions', {
         method: 'POST',
@@ -767,6 +811,7 @@ export const App: React.FC = () => {
         setSessions(prev => [newSess, ...prev]);
         setActiveSessionId(newSess.id);
         setMessages([]);
+        setComputerScreen(null);
       }
     } catch (e) {
       console.error('Failed to create session:', e);
@@ -790,9 +835,12 @@ export const App: React.FC = () => {
 
   const handleStopGeneration = () => {
     const sessionId = streamSessionRef.current || activeSessionId;
-    if (mode === 'code' && sessionId && abortControllerRef.current) {
+    if ((mode === 'code' || mode === 'computer') && sessionId && abortControllerRef.current) {
       const controller = abortControllerRef.current;
-      fetch(`/api/code/stop/${sessionId}`, { method: 'POST' }).catch(() => {});
+      const stopUrl = mode === 'computer'
+        ? `/api/computer/stop/${sessionId}`
+        : `/api/code/stop/${sessionId}`;
+      fetch(stopUrl, { method: 'POST' }).catch(() => {});
       // The agent finishes the current step and saves; abort only if it hasn't ended shortly after
       window.setTimeout(() => {
         if (abortControllerRef.current === controller) {
@@ -802,6 +850,17 @@ export const App: React.FC = () => {
       }, 4000);
       return;
     }
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+      abortControllerRef.current = null;
+    }
+    isStreamingRef.current = false;
+    setIsStreaming(false);
+    setAgentState('idle');
+  };
+
+  const handleEmergencyStop = () => {
+    fetch('/api/computer/emergency-stop', { method: 'POST' }).catch(() => {});
     if (abortControllerRef.current) {
       abortControllerRef.current.abort();
       abortControllerRef.current = null;
@@ -945,6 +1004,7 @@ export const App: React.FC = () => {
           mode: mode,
           project: mode === 'code' ? activeProject : null,
           code_execution_mode: codeExecutionMode,
+          computer_execution_mode: computerExecutionMode,
           language: currentLang,
           speed_boost: speedBoost
         }),
@@ -1067,10 +1127,34 @@ export const App: React.FC = () => {
                 setMessages(prev => prev.map(m => {
                   if (m.id !== assistantMsgId) return m;
                   const calls = (m.tool_calls || []).map(tc => tc.id === data.tool_id
-                    ? { ...tc, approval: { request_id: data.request_id, status: 'pending' as const, preview: data.preview } }
+                    ? {
+                        ...tc,
+                        approval: {
+                          request_id: data.request_id,
+                          status: 'pending' as const,
+                          preview: data.preview,
+                          endpoint: data.endpoint === 'computer' ? 'computer' as const : 'code' as const,
+                          high_risk: Boolean(data.high_risk)
+                        }
+                      }
                     : tc);
                   return { ...m, tool_calls: calls, status_text: t('approval_waiting', '等待你的確認') };
                 }));
+              } else if (currentEvent === 'computer_screen' || data.type === 'computer_screen') {
+                setComputerScreen({
+                  screenshot_url: data.screenshot_url || null,
+                  capture_id: data.capture_id,
+                  image_width: data.image_width,
+                  image_height: data.image_height,
+                  screen_width: data.screen_width,
+                  screen_height: data.screen_height,
+                  cursor_x: data.cursor_x,
+                  cursor_y: data.cursor_y,
+                  active_window: data.active_window,
+                  marker: data.marker,
+                  display_available: true,
+                  updated_at: new Date().toLocaleTimeString()
+                });
               } else if (currentEvent === 'approval_resolved' || data.type === 'approval_resolved') {
                 setAgentState('calling_tool');
                 setMessages(prev => prev.map(m => {
@@ -1228,6 +1312,9 @@ export const App: React.FC = () => {
   const stableBookmarkToggle = useCallback((id: string) => latestHandlersRef.current.handleBookmarkToggle(id), []);
 
   const activePersona = personas.find(p => p.id === selectedPersonaId);
+  const recentComputerActions = mode === 'computer'
+    ? messages.flatMap(m => m.tool_calls || []).slice(-20)
+    : [];
 
   return (
     <div className="relative w-screen h-screen overflow-hidden flex bg-[#111113] text-zinc-100 font-['Inter',sans-serif]">
@@ -1277,6 +1364,13 @@ export const App: React.FC = () => {
         onCodeExecutionModeChange={handleSetCodeExecutionMode}
         isTerminalOpen={isTerminalOpen}
         onToggleTerminal={() => setIsTerminalOpen(prev => !prev)}
+        computerExecutionMode={computerExecutionMode}
+        onComputerExecutionModeChange={handleSetComputerExecutionMode}
+        isComputerMonitorOpen={isComputerMonitorOpen}
+        onToggleComputerMonitor={() => setIsComputerMonitorOpen(prev => !prev)}
+        isStreaming={isStreaming}
+        onEmergencyStop={handleEmergencyStop}
+        onOpenSecuritySettings={() => handleOpenSettings('security')}
       />
 
       {/* Main Chat Workspace Area */}
@@ -1321,6 +1415,11 @@ export const App: React.FC = () => {
           onOpenNewProject={() => setIsNewProjectModalOpen(true)}
           isTerminalOpen={isTerminalOpen}
           onToggleTerminal={() => setIsTerminalOpen(prev => !prev)}
+          computerExecutionMode={computerExecutionMode}
+          isComputerMonitorOpen={isComputerMonitorOpen}
+          onToggleComputerMonitor={() => setIsComputerMonitorOpen(prev => !prev)}
+          isStreaming={isStreaming}
+          onEmergencyStop={handleEmergencyStop}
           isOverviewOpen={isOverviewOpen}
           onToggleOverview={() => setIsOverviewOpen(prev => !prev)}
         />
@@ -1349,6 +1448,11 @@ export const App: React.FC = () => {
               onOpenNewProject={() => setIsNewProjectModalOpen(true)}
               isTerminalOpen={isTerminalOpen}
               onToggleTerminal={() => setIsTerminalOpen(prev => !prev)}
+              computerExecutionMode={computerExecutionMode}
+              onComputerExecutionModeChange={handleSetComputerExecutionMode}
+              isComputerMonitorOpen={isComputerMonitorOpen}
+              onToggleComputerMonitor={() => setIsComputerMonitorOpen(prev => !prev)}
+              onEmergencyStop={handleEmergencyStop}
               modelConfig={modelConfig}
               availableModels={availableModels}
               isProbingModels={isProbingModels}
@@ -1371,6 +1475,19 @@ export const App: React.FC = () => {
               ) : null}
             />
           </div>
+
+          <ComputerMonitorPanel
+            isOpen={isComputerMonitorOpen && mode === 'computer'}
+            onClose={() => setIsComputerMonitorOpen(false)}
+            screenState={computerScreen}
+            onScreenStateChange={setComputerScreen}
+            executionMode={computerExecutionMode}
+            onExecutionModeChange={handleSetComputerExecutionMode}
+            isStreaming={isStreaming}
+            onEmergencyStop={handleEmergencyStop}
+            recentActions={recentComputerActions}
+            onOpenSecuritySettings={() => handleOpenSettings('security')}
+          />
 
           <WorkspaceOverview
             isOpen={isOverviewOpen}

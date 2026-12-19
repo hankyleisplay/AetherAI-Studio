@@ -31,9 +31,20 @@ import {
   Terminal,
   Code2,
   Cpu,
-  AlertTriangle
+  AlertTriangle,
+  Monitor
 } from 'lucide-react';
-import { ModelConfig, ToolDefinition, HardwareCheckResult, HardwareIssue, CodeToolInfo } from '../types';
+import {
+  ModelConfig,
+  ToolDefinition,
+  HardwareCheckResult,
+  HardwareIssue,
+  CodeToolInfo,
+  ComputerToolInfo,
+  ComputerControlConfig,
+  ComputerCapabilities,
+  ComputerExecutionMode
+} from '../types';
 import { useI18n } from '../i18n/I18nContext';
 import { CustomSelect } from './CustomSelect';
 
@@ -75,9 +86,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   } | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const [hwCheck, setHwCheck] = useState<HardwareCheckResult | null>(null);
-  // Toolbox has two sets: the 22 chat tools and the Code-mode agent's own coding tools
-  const [toolScope, setToolScope] = useState<'chat' | 'code'>('chat');
+  // Toolbox has three sets: chat tools, Code agent's coding tools, and Computer Control tools
+  const [toolScope, setToolScope] = useState<'chat' | 'code' | 'computer'>('chat');
   const [codeTools, setCodeTools] = useState<CodeToolInfo[]>([]);
+  const [computerTools, setComputerTools] = useState<ComputerToolInfo[]>([]);
+  const [computerCaps, setComputerCaps] = useState<ComputerCapabilities | null>(null);
+  const [computerCfg, setComputerCfg] = useState<ComputerControlConfig | null>(null);
+  const [isSavingComputerCfg, setIsSavingComputerCfg] = useState(false);
+  const [computerCfgMsg, setComputerCfgMsg] = useState('');
   const [isCheckingHw, setIsCheckingHw] = useState(false);
 
   // Telegram Bridge State
@@ -127,9 +143,47 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     } catch {}
   };
 
+  const fetchComputerCaps = async () => {
+    try {
+      const res = await fetch('/api/computer/capabilities');
+      if (res.ok) {
+        const data: ComputerCapabilities = await res.json();
+        setComputerCaps(data);
+        setComputerCfg(data.config);
+      }
+    } catch {}
+  };
+
+  const handleSaveComputerConfig = async (nextCfg: ComputerControlConfig) => {
+    setIsSavingComputerCfg(true);
+    setComputerCfgMsg('');
+    try {
+      const res = await fetch('/api/computer/config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(nextCfg)
+      });
+      if (res.ok) {
+        const saved = await res.json();
+        setComputerCfg(saved);
+        setComputerCfgMsg(t('computer_config_saved', '✅ 電腦操控安全設定已儲存！'));
+      } else {
+        const err = await res.json().catch(() => ({}));
+        setComputerCfgMsg(`❌ ${err.detail || t('save_failed', '儲存失敗')}`);
+      }
+    } catch (e: any) {
+      setComputerCfgMsg(`❌ ${e.message}`);
+    } finally {
+      setIsSavingComputerCfg(false);
+    }
+  };
+
   useEffect(() => {
-    if (activeTab === 'security') fetchPinStatus();
-  }, [activeTab]);
+    if (isOpen && activeTab === 'security') {
+      fetchPinStatus();
+      fetchComputerCaps();
+    }
+  }, [isOpen, activeTab]);
 
   const fetchCodeTools = async () => {
     try {
@@ -138,8 +192,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     } catch {}
   };
 
+  const fetchComputerTools = async () => {
+    try {
+      const res = await fetch('/api/computer/tools');
+      if (res.ok) setComputerTools(await res.json());
+    } catch {}
+  };
+
   useEffect(() => {
-    if (isOpen && activeTab === 'tools') fetchCodeTools();
+    if (isOpen && activeTab === 'tools') {
+      fetchCodeTools();
+      fetchComputerTools();
+    }
   }, [isOpen, activeTab]);
 
   const handleToggleCodeTool = async (name: string, enabled: boolean) => {
@@ -153,6 +217,20 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       if (!res.ok) throw new Error(String(res.status));
     } catch {
       fetchCodeTools();
+    }
+  };
+
+  const handleToggleComputerTool = async (name: string, enabled: boolean) => {
+    setComputerTools(prev => prev.map(ct => ct.name === name ? { ...ct, enabled } : ct));
+    try {
+      const res = await fetch(`/api/computer/tools/${name}/toggle`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ enabled })
+      });
+      if (!res.ok) throw new Error(String(res.status));
+    } catch {
+      fetchComputerTools();
     }
   };
 
@@ -1099,8 +1177,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         {/* Content Body: Tab 3 - Tools Management */}
         {activeTab === 'tools' && (
           <div className="p-6 space-y-4 max-h-[72vh] flex flex-col overflow-hidden">
-            {/* Which tool set: chat-mode tools or the Code agent's coding tools */}
-            <div className="flex p-1 rounded-xl bg-black/25 border border-white/10 shrink-0 self-start">
+            {/* Which tool set: chat-mode tools, Code agent's tools, or Computer Control tools */}
+            <div className="flex flex-wrap p-1 rounded-xl bg-black/25 border border-white/10 shrink-0 self-start gap-1">
               <button
                 type="button"
                 onClick={() => setToolScope('chat')}
@@ -1115,7 +1193,75 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               >
                 {t('toolscope_code', 'Code Agent 工具')} ({codeTools.filter(ct => ct.enabled).length}/{codeTools.length})
               </button>
+              <button
+                type="button"
+                onClick={() => setToolScope('computer')}
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${toolScope === 'computer' ? 'bg-violet-500/20 text-violet-200 border border-violet-500/40' : 'text-slate-400 hover:text-slate-200 border border-transparent'}`}
+              >
+                {t('toolscope_computer', '電腦操控工具')} ({computerTools.filter(ct => ct.enabled).length}/{computerTools.length})
+              </button>
             </div>
+
+            {toolScope === 'computer' && (
+              <div className="flex-1 overflow-y-auto pr-1 space-y-3 min-h-[300px]">
+                <p className="text-[11px] text-slate-400 leading-relaxed">
+                  {t('computer_tools_intro', '這些是電腦全域操控模式專用的系統自動化工具，可分別授權或停用。標示「需確認」或「混合」的工具在確認模式下執行變更動作前會先請你同意。')}
+                </p>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  {computerTools.map((ct) => (
+                    <div
+                      key={ct.name}
+                      className={`p-3 rounded-2xl border transition-all flex flex-col justify-between ${
+                        ct.enabled
+                          ? 'bg-violet-950/20 border-violet-500/30'
+                          : 'bg-white/[0.02] border-white/5 opacity-60 hover:opacity-85'
+                      }`}
+                    >
+                      <div>
+                        <div className="flex items-center justify-between gap-2 mb-1.5">
+                          <span className={`text-xs font-mono font-bold truncate ${ct.enabled ? 'text-white' : 'text-slate-400'}`}>
+                            {ct.name}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => handleToggleComputerTool(ct.name, !ct.enabled)}
+                            aria-label={ct.name}
+                            className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
+                              ct.enabled ? 'bg-violet-500 shadow-[0_0_10px_rgba(139,92,246,0.4)]' : 'bg-slate-700'
+                            }`}
+                          >
+                            <span
+                              className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow-lg ring-0 transition duration-200 ease-in-out ${
+                                ct.enabled ? 'translate-x-4' : 'translate-x-0'
+                              }`}
+                            />
+                          </button>
+                        </div>
+                        <p className="text-[11px] text-slate-300/80 leading-relaxed">
+                          {t(`computer_tool_${ct.name}`, ct.description)}
+                        </p>
+                      </div>
+                      <div className="mt-2.5 pt-2 border-t border-white/5 flex items-center justify-between text-[10px]">
+                        <span className="text-slate-500 font-mono truncate">{ct.parameters.join(', ')}</span>
+                        {ct.mutating_mode === 'read_only' ? (
+                          <span className="px-1.5 py-0.5 rounded text-[9px] bg-sky-500/10 border border-sky-500/25 text-sky-300 shrink-0">
+                            {t('code_tool_read_only', '唯讀')}
+                          </span>
+                        ) : ct.mutating_mode === 'mixed' ? (
+                          <span className="px-1.5 py-0.5 rounded text-[9px] bg-violet-500/15 border border-violet-500/30 text-violet-300 shrink-0">
+                            {t('computer_tool_mixed', '混合')}
+                          </span>
+                        ) : (
+                          <span className="px-1.5 py-0.5 rounded text-[9px] bg-amber-500/15 border border-amber-500/30 text-amber-300 shrink-0">
+                            {t('code_tool_needs_approval', '需確認')}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
 
             {toolScope === 'code' && (
               <div className="flex-1 overflow-y-auto pr-1 space-y-3 min-h-[300px]">
@@ -1344,9 +1490,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </div>
         )}
 
-        {/* Security PIN Tab Panel */}
+        {/* Security PIN & Computer Control Tab Panel */}
         {activeTab === 'security' && (
-          <div className="p-6 space-y-5 animate-in fade-in duration-150">
+          <div className="p-6 space-y-5 max-h-[72vh] overflow-y-auto animate-in fade-in duration-150">
             <div className="p-4 rounded-2xl bg-black/40 border border-emerald-500/30 flex items-center justify-between">
               <div>
                 <h4 className="text-sm font-bold text-white flex items-center gap-2">
@@ -1424,6 +1570,176 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 )}
               </div>
             </div>
+
+            {/* Computer Control Security Settings */}
+            {computerCfg && (
+              <div className="space-y-4 bg-white/[0.02] p-4 rounded-2xl border border-violet-500/25">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <h4 className="text-sm font-bold text-white flex items-center gap-2">
+                      <Monitor className="w-4 h-4 text-violet-400" />
+                      <span>{t('computer_security_section_title', '電腦全域操控安全設定 (Computer Control)')}</span>
+                    </h4>
+                    <p className="text-xs text-slate-400 mt-1">
+                      {t('computer_security_section_desc', '控制 AI 模型對整台電腦的桌面鍵鼠、視窗、主機終端與檔案操作權限。')}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={computerCaps ? !computerCaps.is_local : false}
+                    onClick={() => setComputerCfg({ ...computerCfg, enabled: !computerCfg.enabled })}
+                    className={`relative inline-flex h-5 w-9 shrink-0 rounded-full border-2 border-transparent transition-colors ${
+                      computerCfg.enabled ? 'bg-violet-500' : 'bg-slate-700'
+                    } ${computerCaps && !computerCaps.is_local ? 'opacity-45 cursor-not-allowed' : 'cursor-pointer'}`}
+                    title={computerCaps && !computerCaps.is_local ? t('computer_localhost_only_tip', '僅限本機 localhost 修改總開關與遠端授權') : ''}
+                  >
+                    <span
+                      className={`inline-block h-4 w-4 transform rounded-full bg-white transition ${
+                        computerCfg.enabled ? 'translate-x-4' : 'translate-x-0'
+                      }`}
+                    />
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                  <div>
+                    <label className="block text-[11px] font-medium text-slate-300 mb-1">
+                      {t('computer_default_mode_label', '預設安全模式')}
+                    </label>
+                    <div className="grid grid-cols-3 gap-1 bg-black/30 p-1 rounded-xl border border-white/10">
+                      {(['confirm', 'auto', 'observe'] as ComputerExecutionMode[]).map((m) => (
+                        <button
+                          key={m}
+                          type="button"
+                          onClick={() => setComputerCfg({ ...computerCfg, default_execution_mode: m })}
+                          className={`py-1 rounded-lg text-[11px] font-medium transition-colors ${
+                            computerCfg.default_execution_mode === m
+                              ? 'bg-violet-500/25 text-violet-200 border border-violet-500/40'
+                              : 'text-slate-400 hover:text-slate-200 border border-transparent'
+                          }`}
+                        >
+                          {m === 'confirm'
+                            ? t('computer_mode_confirm', '確認')
+                            : m === 'auto'
+                              ? t('computer_mode_auto', '自動')
+                              : t('computer_mode_observe', '觀察')}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-medium text-slate-300 mb-1">
+                      {t('computer_max_steps_label', '單回合步驟上限')}
+                    </label>
+                    <div className="grid grid-cols-4 gap-1 bg-black/30 p-1 rounded-xl border border-white/10">
+                      {[10, 20, 30, 50].map((n) => (
+                        <button
+                          key={n}
+                          type="button"
+                          onClick={() => setComputerCfg({ ...computerCfg, max_steps: n })}
+                          className={`py-1 rounded-lg text-[11px] font-mono transition-colors ${
+                            computerCfg.max_steps === n
+                              ? 'bg-violet-500/25 text-violet-200 border border-violet-500/40'
+                              : 'text-slate-400 hover:text-slate-200 border border-transparent'
+                          }`}
+                        >
+                          {n}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+                  <label className="flex items-center justify-between p-2.5 rounded-xl bg-black/30 border border-white/10 cursor-pointer">
+                    <span className="text-slate-300">{t('computer_corner_failsafe', '左上角滑鼠急停 (0,0 Failsafe)')}</span>
+                    <input
+                      type="checkbox"
+                      checked={computerCfg.corner_failsafe}
+                      onChange={(e) => setComputerCfg({ ...computerCfg, corner_failsafe: e.target.checked })}
+                      className="accent-violet-500"
+                    />
+                  </label>
+
+                  <label className="flex items-center justify-between p-2.5 rounded-xl bg-black/30 border border-white/10 cursor-pointer">
+                    <span className="text-slate-300">{t('computer_coord_grid', '截圖顯示座標輔助網格')}</span>
+                    <input
+                      type="checkbox"
+                      checked={computerCfg.show_coordinate_grid}
+                      onChange={(e) => setComputerCfg({ ...computerCfg, show_coordinate_grid: e.target.checked })}
+                      className="accent-violet-500"
+                    />
+                  </label>
+
+                  <label className="flex items-center justify-between p-2.5 rounded-xl bg-black/30 border border-white/10 cursor-pointer">
+                    <span className="text-slate-300">{t('computer_auto_shot', '操控動作後自動截圖驗證')}</span>
+                    <input
+                      type="checkbox"
+                      checked={computerCfg.auto_screenshot_after_action}
+                      onChange={(e) => setComputerCfg({ ...computerCfg, auto_screenshot_after_action: e.target.checked })}
+                      className="accent-violet-500"
+                    />
+                  </label>
+
+                  <label
+                    className={`flex items-center justify-between p-2.5 rounded-xl bg-black/30 border border-white/10 ${
+                      computerCaps && !computerCaps.is_local ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'
+                    }`}
+                    title={computerCaps && !computerCaps.is_local ? t('computer_localhost_only_tip', '僅限本機 localhost 修改總開關與遠端授權') : ''}
+                  >
+                    <span className="text-slate-300">{t('computer_allow_remote', '允許遠端連線操控電腦')}</span>
+                    <input
+                      type="checkbox"
+                      disabled={computerCaps ? !computerCaps.is_local : false}
+                      checked={computerCfg.allow_remote}
+                      onChange={(e) => setComputerCfg({ ...computerCfg, allow_remote: e.target.checked })}
+                      className="accent-rose-500"
+                    />
+                  </label>
+                </div>
+
+                {computerCaps && (
+                  <div className="p-3 rounded-xl bg-black/35 border border-white/10 text-[11px] text-slate-300 space-y-1 font-mono">
+                    <div>
+                      OS: {computerCaps.os} {computerCaps.os_release} | Display:{' '}
+                      {computerCaps.display_available
+                        ? `${computerCaps.screen_width}x${computerCaps.screen_height}`
+                        : 'Headless / No Display'}
+                    </div>
+                    <div className="text-slate-400">
+                      Backends:{' '}
+                      {Object.entries({ ...computerCaps.native_tools, ...computerCaps.optional_libs })
+                        .filter(([, v]) => v)
+                        .map(([k]) => k)
+                        .join(', ') || 'none'}
+                    </div>
+                    {computerCaps.warnings && computerCaps.warnings.length > 0 && (
+                      <div className="text-amber-300 flex items-start gap-1.5 pt-1 font-sans">
+                        <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                        <span>{computerCaps.warnings.join(' ')}</span>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {computerCfgMsg && (
+                  <p className="text-xs font-medium p-2.5 rounded-xl bg-black/40 border border-white/10 text-violet-200">
+                    {computerCfgMsg}
+                  </p>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => handleSaveComputerConfig(computerCfg)}
+                  disabled={isSavingComputerCfg}
+                  className="w-full py-2 px-4 rounded-xl bg-violet-500/20 hover:bg-violet-500/30 border border-violet-500/40 text-violet-100 font-semibold text-xs flex items-center justify-center gap-2 transition-all disabled:opacity-40"
+                >
+                  <ShieldCheck className="w-4 h-4" />
+                  <span>{isSavingComputerCfg ? t('saving', '儲存中...') : t('computer_save_security', '儲存電腦操控安全設定')}</span>
+                </button>
+              </div>
+            )}
 
             {/* Close footer button */}
             <div className="pt-1 flex items-center justify-end shrink-0">

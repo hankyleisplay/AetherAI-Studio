@@ -17,9 +17,11 @@ import {
   RefreshCw,
   Cpu,
   Wrench,
-  PanelRight
+  PanelRight,
+  Monitor,
+  OctagonAlert
 } from 'lucide-react';
-import { ModelConfig, ToolDefinition, AgentState, Persona } from '../types';
+import { ModelConfig, ToolDefinition, AgentState, Persona, AppMode, ComputerExecutionMode } from '../types';
 import { useI18n } from '../i18n/I18nContext';
 
 interface HeaderProps {
@@ -29,7 +31,7 @@ interface HeaderProps {
   agentState: AgentState;
   tools: ToolDefinition[];
   onToggleTool: (name: string, enabled: boolean) => void;
-  onOpenSettings: (tab?: 'model' | 'telegram' | 'tools') => void;
+  onOpenSettings: (tab?: 'model' | 'telegram' | 'tools' | 'security') => void;
   onExportSession?: () => void;
   onOpenWorkspace?: () => void;
   onOpenSwarm?: () => void;
@@ -39,8 +41,8 @@ interface HeaderProps {
   isProbingModels?: boolean;
   onSelectModel?: (model: string) => void;
   onRefreshModels?: () => void;
-  mode?: 'chat' | 'code';
-  onToggleMode?: (m: 'chat' | 'code') => void;
+  mode?: AppMode;
+  onToggleMode?: (m: AppMode) => void;
   projects?: Array<{ name: string; path: string; file_count: number }>;
   activeProject?: string | null;
   onSelectProject?: (name: string | null) => void;
@@ -49,6 +51,11 @@ interface HeaderProps {
   onCodeExecutionModeChange?: (mode: 'auto' | 'accept_edit' | 'turbo') => void;
   isTerminalOpen?: boolean;
   onToggleTerminal?: () => void;
+  computerExecutionMode?: ComputerExecutionMode;
+  isComputerMonitorOpen?: boolean;
+  onToggleComputerMonitor?: () => void;
+  isStreaming?: boolean;
+  onEmergencyStop?: () => void;
   isOverviewOpen?: boolean;
   onToggleOverview?: () => void;
 }
@@ -76,6 +83,11 @@ export const Header: React.FC<HeaderProps> = ({
   codeExecutionMode = 'auto',
   isTerminalOpen = false,
   onToggleTerminal,
+  computerExecutionMode = 'confirm',
+  isComputerMonitorOpen = false,
+  onToggleComputerMonitor,
+  isStreaming = false,
+  onEmergencyStop,
   isOverviewOpen = false,
   onToggleOverview
 }) => {
@@ -113,6 +125,7 @@ export const Header: React.FC<HeaderProps> = ({
     mode,
     activeProject,
     codeExecutionMode,
+    computerExecutionMode,
     modelConfig.provider,
     modelConfig.model,
     agentState,
@@ -140,6 +153,7 @@ export const Header: React.FC<HeaderProps> = ({
   const showLangLabel = level < 3;
   const showProvider = level < 3;
   const showCodeBadge = mode === 'code' && level < 4;
+  const showComputerBadge = mode === 'computer' && level < 4;
   const showStateText = level < 5;
   const showPersonaName = level < 5;
   const showSecondary = level < 6;
@@ -267,10 +281,55 @@ export const Header: React.FC<HeaderProps> = ({
             </span>
           </button>
         )}
+
+        {/* Computer Control Mode compact badge */}
+        {showComputerBadge && (
+          <button
+            type="button"
+            onClick={() => onOpenSettings('security')}
+            className="flex items-center gap-1.5 px-2 py-1 rounded-md bg-[#18181B] hover:bg-[#222227] border border-violet-500/25 text-zinc-200 text-xs font-mono transition-colors min-w-0 ml-1"
+            title={t('computer_security_settings', '安全與權限設定')}
+          >
+            <Monitor className="w-3.5 h-3.5 text-violet-400 shrink-0" />
+            <span className="font-medium truncate max-w-[110px]">{t('computer_mode_short', '電腦操控')}</span>
+            <span className="text-[10px] px-1 py-0.5 rounded bg-violet-500/15 text-violet-200 uppercase shrink-0">
+              {computerExecutionMode}
+            </span>
+          </button>
+        )}
       </div>
 
       {/* Right: Quiet Monochrome Workstation Controls */}
       <div ref={rightGroupRef} className="flex items-center gap-1 shrink-0">
+        {/* Computer Mode: Emergency Stop + Desktop Monitor */}
+        {mode === 'computer' && isStreaming && onEmergencyStop && (
+          <button
+            type="button"
+            onClick={onEmergencyStop}
+            className="flex items-center gap-1.5 h-8 px-2.5 rounded-lg text-xs font-semibold bg-rose-500/20 hover:bg-rose-500/30 text-rose-200 border border-rose-500/40 shrink-0 animate-pulse"
+            title={t('computer_emergency_stop', '緊急停止所有操控')}
+          >
+            <OctagonAlert className="w-3.5 h-3.5 text-rose-400 shrink-0" />
+            {showButtonLabels && <span className="whitespace-nowrap">{t('computer_emergency_stop_short', '緊急停止')}</span>}
+          </button>
+        )}
+
+        {mode === 'computer' && onToggleComputerMonitor && showTerminalBtn && (
+          <button
+            type="button"
+            onClick={onToggleComputerMonitor}
+            className={`flex items-center gap-1.5 h-8 px-2.5 rounded-lg text-xs font-medium transition-colors shrink-0 border ${
+              isComputerMonitorOpen
+                ? 'bg-violet-500/15 text-violet-200 border-violet-500/35'
+                : 'text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.06] border-transparent'
+            }`}
+            title={t('computer_monitor_title', '即時桌面監看')}
+          >
+            <Monitor className="w-3.5 h-3.5 shrink-0" />
+            {showButtonLabels && <span className="whitespace-nowrap">{t('computer_monitor_short', '螢幕監看')}</span>}
+          </button>
+        )}
+
         {/* Code Mode: Interactive Terminal */}
         {mode === 'code' && onToggleTerminal && showTerminalBtn && (
           <button
