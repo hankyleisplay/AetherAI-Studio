@@ -23,6 +23,9 @@ DEFAULT_COMPUTER_CONFIG: Dict[str, Any] = {
     "corner_failsafe": True,
     "auto_screenshot_after_action": True,
     "show_coordinate_grid": True,
+    "virtual_cursor_coop": True,
+    "screen_overlay_animation": True,
+    "floating_approval_hud": True,
     "max_steps": 30,
     "screenshot_max_width": 1280,
 }
@@ -55,6 +58,9 @@ def _sanitize_config(raw: Dict[str, Any]) -> Dict[str, Any]:
         "corner_failsafe": bool(merged.get("corner_failsafe", True)),
         "auto_screenshot_after_action": bool(merged.get("auto_screenshot_after_action", True)),
         "show_coordinate_grid": bool(merged.get("show_coordinate_grid", True)),
+        "virtual_cursor_coop": bool(merged.get("virtual_cursor_coop", True)),
+        "screen_overlay_animation": bool(merged.get("screen_overlay_animation", True)),
+        "floating_approval_hud": bool(merged.get("floating_approval_hud", True)),
         "max_steps": max_steps,
         "screenshot_max_width": max_width,
     }

@@ -95,9 +95,50 @@ export interface ComputerControlConfig {
   corner_failsafe: boolean;
   auto_screenshot_after_action: boolean;
   show_coordinate_grid: boolean;
+  virtual_cursor_coop?: boolean;
+  screen_overlay_animation?: boolean;
+  floating_approval_hud?: boolean;
   max_steps: number;
   screenshot_max_width: number;
   is_local?: boolean;
+}
+
+export interface ComputerDiagnoseCheck {
+  id: string;
+  label: string;
+  status: 'ok' | 'warn' | 'error';
+  detail: string;
+  fixable: boolean;
+}
+
+export interface ComputerDiagnoseResult {
+  ok: boolean;
+  display_available: boolean;
+  os: string;
+  checks: ComputerDiagnoseCheck[];
+  can_auto_repair: boolean;
+  summary: string;
+}
+
+export interface ComputerRepairResult {
+  success: boolean;
+  fixed: boolean;
+  steps: Array<{ step: string; ok: boolean; detail: string }>;
+  diagnosis: ComputerDiagnoseResult;
+  capabilities: ComputerCapabilities;
+  preview?: {
+    success: boolean;
+    display_available: boolean;
+    screenshot_url?: string;
+    capture_id?: string;
+    image_width?: number;
+    image_height?: number;
+    screen_width?: number;
+    screen_height?: number;
+    cursor_x?: number | null;
+    cursor_y?: number | null;
+    active_window?: { title?: string; process?: string } | null;
+  } | null;
 }
 
 export interface ComputerCapabilities {
@@ -129,10 +170,14 @@ export interface ComputerScreenState {
   screen_height?: number;
   cursor_x?: number | null;
   cursor_y?: number | null;
+  agent_cursor_x?: number | null;
+  agent_cursor_y?: number | null;
   active_window?: { title?: string; process?: string } | null;
   marker?: { x?: number; y?: number; to_x?: number; to_y?: number } | null;
   display_available?: boolean;
   error?: string;
+  error_code?: string;
+  repairable?: boolean;
   updated_at?: string;
 }
 

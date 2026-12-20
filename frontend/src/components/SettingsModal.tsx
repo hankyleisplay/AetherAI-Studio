@@ -47,6 +47,7 @@ import {
 } from '../types';
 import { useI18n } from '../i18n/I18nContext';
 import { CustomSelect } from './CustomSelect';
+import { Tooltip } from './Tooltip';
 
 interface SettingsModalProps {
   isOpen: boolean;
@@ -94,6 +95,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [computerCfg, setComputerCfg] = useState<ComputerControlConfig | null>(null);
   const [isSavingComputerCfg, setIsSavingComputerCfg] = useState(false);
   const [computerCfgMsg, setComputerCfgMsg] = useState('');
+  const [isRepairingComputer, setIsRepairingComputer] = useState(false);
+  const [computerRepairMsg, setComputerRepairMsg] = useState('');
   const [isCheckingHw, setIsCheckingHw] = useState(false);
 
   // Telegram Bridge State
@@ -175,6 +178,30 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       setComputerCfgMsg(`❌ ${e.message}`);
     } finally {
       setIsSavingComputerCfg(false);
+    }
+  };
+
+  const handleRepairComputerEnv = async () => {
+    setIsRepairingComputer(true);
+    setComputerRepairMsg('');
+    try {
+      const res = await fetch('/api/computer/repair', { method: 'POST' });
+      if (res.ok) {
+        const data = await res.json();
+        if (data.capabilities) {
+          setComputerCaps(data.capabilities);
+          if (data.capabilities.config) setComputerCfg(data.capabilities.config);
+        }
+        const lines = (data.steps || []).map((s: any) => `${s.ok ? '✅' : '⚠️'} ${s.detail}`);
+        if (data.diagnosis?.summary) lines.push(`ℹ️ ${data.diagnosis.summary}`);
+        setComputerRepairMsg(lines.join('\n'));
+      } else {
+        setComputerRepairMsg(`❌ HTTP ${res.status}`);
+      }
+    } catch (e: any) {
+      setComputerRepairMsg(`❌ ${e.message}`);
+    } finally {
+      setIsRepairingComputer(false);
     }
   };
 
@@ -1584,52 +1611,94 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       {t('computer_security_section_desc', '控制 AI 模型對整台電腦的桌面鍵鼠、視窗、主機終端與檔案操作權限。')}
                     </p>
                   </div>
-                  <button
-                    type="button"
-                    disabled={computerCaps ? !computerCaps.is_local : false}
-                    onClick={() => setComputerCfg({ ...computerCfg, enabled: !computerCfg.enabled })}
-                    className={`relative inline-flex h-5 w-9 shrink-0 rounded-full border-2 border-transparent transition-colors ${
-                      computerCfg.enabled ? 'bg-violet-500' : 'bg-slate-700'
-                    } ${computerCaps && !computerCaps.is_local ? 'opacity-45 cursor-not-allowed' : 'cursor-pointer'}`}
-                    title={computerCaps && !computerCaps.is_local ? t('computer_localhost_only_tip', '僅限本機 localhost 修改總開關與遠端授權') : ''}
+                  <Tooltip
+                    title={t('computer_security_section_title', '電腦全域操控總開關')}
+                    badge={computerCfg.enabled ? 'ON' : 'OFF'}
+                    badgeTone={computerCfg.enabled ? 'violet' : 'zinc'}
+                    placement="left"
+                    disabled={!(computerCaps && !computerCaps.is_local)}
+                    content={t('computer_localhost_only_tip', '僅限本機 localhost 修改總開關與遠端授權')}
                   >
-                    <span
-                      className={`inline-block h-4 w-4 transform rounded-full bg-white transition ${
-                        computerCfg.enabled ? 'translate-x-4' : 'translate-x-0'
-                      }`}
-                    />
-                  </button>
+                    <button
+                      type="button"
+                      disabled={computerCaps ? !computerCaps.is_local : false}
+                      onClick={() => setComputerCfg({ ...computerCfg, enabled: !computerCfg.enabled })}
+                      className={`relative inline-flex h-5 w-9 shrink-0 rounded-full border-2 border-transparent transition-colors ${
+                        computerCfg.enabled ? 'bg-violet-500' : 'bg-slate-700'
+                      } ${computerCaps && !computerCaps.is_local ? 'opacity-45 cursor-not-allowed' : 'cursor-pointer'}`}
+                    >
+                      <span
+                        className={`inline-block h-4 w-4 transform rounded-full bg-white transition ${
+                          computerCfg.enabled ? 'translate-x-4' : 'translate-x-0'
+                        }`}
+                      />
+                    </button>
+                  </Tooltip>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-                  <div>
-                    <label className="block text-[11px] font-medium text-slate-300 mb-1">
+                  <div className="space-y-1.5">
+                    <label className="block text-[11px] font-medium text-slate-300">
                       {t('computer_default_mode_label', '預設安全模式')}
                     </label>
                     <div className="grid grid-cols-3 gap-1 bg-black/30 p-1 rounded-xl border border-white/10">
                       {(['confirm', 'auto', 'observe'] as ComputerExecutionMode[]).map((m) => (
-                        <button
+                        <Tooltip
                           key={m}
-                          type="button"
-                          onClick={() => setComputerCfg({ ...computerCfg, default_execution_mode: m })}
-                          className={`py-1 rounded-lg text-[11px] font-medium transition-colors ${
-                            computerCfg.default_execution_mode === m
-                              ? 'bg-violet-500/25 text-violet-200 border border-violet-500/40'
-                              : 'text-slate-400 hover:text-slate-200 border border-transparent'
-                          }`}
+                          title={
+                            m === 'confirm'
+                              ? t('computer_mode_confirm', '確認')
+                              : m === 'auto'
+                                ? t('computer_mode_auto', '自動')
+                                : t('computer_mode_observe', '觀察')
+                          }
+                          badge={
+                            m === 'confirm'
+                              ? t('computer_mode_confirm_badge', '推薦')
+                              : m === 'auto'
+                                ? t('computer_mode_auto_badge', '高效')
+                                : t('computer_mode_observe_badge', '唯讀')
+                          }
+                          badgeTone={m === 'confirm' ? 'amber' : m === 'auto' ? 'emerald' : 'sky'}
+                          placement="top"
+                          className="flex w-full"
+                          content={
+                            m === 'confirm'
+                              ? t('computer_mode_confirm_tip', '只讀截圖與系統檢視自動執行；任何會移動滑鼠、輸入文字、開啟程式或修改檔案的動作，都會先於畫面標記目標並顯示懸浮確認列等待你核准。')
+                              : m === 'auto'
+                                ? t('computer_mode_auto_tip', '一般滑鼠點擊、打字、視窗切換與開啟程式會由 Agent 自主連續執行；唯有刪除檔案、強制結束程序、毀滅性指令或鎖定螢幕等高風險動作才會暫停請求確認。')
+                                : t('computer_mode_observe_tip', '嚴格禁止任何會改變電腦狀態的操作（包含點擊、鍵盤輸入、啟動程式與修改檔案）。AI 僅能截圖、查看視窗與系統狀態，並為你提供操作指引。')
+                          }
                         >
-                          {m === 'confirm'
-                            ? t('computer_mode_confirm', '確認')
-                            : m === 'auto'
-                              ? t('computer_mode_auto', '自動')
-                              : t('computer_mode_observe', '觀察')}
-                        </button>
+                          <button
+                            type="button"
+                            onClick={() => setComputerCfg({ ...computerCfg, default_execution_mode: m })}
+                            className={`w-full py-1 rounded-lg text-[11px] font-medium transition-colors ${
+                              computerCfg.default_execution_mode === m
+                                ? 'bg-violet-500/25 text-violet-200 border border-violet-500/40'
+                                : 'text-slate-400 hover:text-slate-200 border border-transparent'
+                            }`}
+                          >
+                            {m === 'confirm'
+                              ? t('computer_mode_confirm', '確認')
+                              : m === 'auto'
+                                ? t('computer_mode_auto', '自動')
+                                : t('computer_mode_observe', '觀察')}
+                          </button>
+                        </Tooltip>
                       ))}
                     </div>
+                    <p className="text-[10px] text-slate-400 leading-relaxed">
+                      {computerCfg.default_execution_mode === 'confirm'
+                        ? t('computer_mode_confirm_desc', '最安全：唯讀檢視自動執行，每次操控動作前都會跳出預覽與桌面懸浮確認列（不會關閉主視窗），核准後才執行。')
+                        : computerCfg.default_execution_mode === 'auto'
+                          ? t('computer_mode_auto_desc', '最流暢：一般操作由 Agent 自主連續執行並即時播放協作動畫；遇到刪除檔案、強制終止程序等高風險操作仍會暫停詢問。')
+                          : t('computer_mode_observe_desc', '純檢視：只允許截圖、讀取視窗／UI 與系統狀態，完全禁止點擊、打字或修改任何檔案，適合教學引導或安全稽核。')}
+                    </p>
                   </div>
 
                   <div>
-                    <label className="block text-[11px] font-medium text-slate-300 mb-1">
+                    <label className="block text-[11px] font-medium text-slate-300 mb-1.5">
                       {t('computer_max_steps_label', '單回合步驟上限')}
                     </label>
                     <div className="grid grid-cols-4 gap-1 bg-black/30 p-1 rounded-xl border border-white/10">
@@ -1652,6 +1721,36 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+                  <label className="flex items-center justify-between p-2.5 rounded-xl bg-black/30 border border-white/10 cursor-pointer">
+                    <span className="text-slate-300">{t('computer_coop_cursor_setting', '獨立虛擬協作滑鼠 (✦ Aether)')}</span>
+                    <input
+                      type="checkbox"
+                      checked={computerCfg.virtual_cursor_coop !== false}
+                      onChange={(e) => setComputerCfg({ ...computerCfg, virtual_cursor_coop: e.target.checked })}
+                      className="accent-violet-500"
+                    />
+                  </label>
+
+                  <label className="flex items-center justify-between p-2.5 rounded-xl bg-black/30 border border-white/10 cursor-pointer">
+                    <span className="text-slate-300">{t('computer_overlay_anim_setting', '全螢幕操控光暈與點擊波紋動畫')}</span>
+                    <input
+                      type="checkbox"
+                      checked={computerCfg.screen_overlay_animation !== false}
+                      onChange={(e) => setComputerCfg({ ...computerCfg, screen_overlay_animation: e.target.checked })}
+                      className="accent-cyan-500"
+                    />
+                  </label>
+
+                  <label className="flex items-center justify-between p-2.5 rounded-xl bg-black/30 border border-white/10 cursor-pointer">
+                    <span className="text-slate-300">{t('computer_floating_hud_setting', '桌面懸浮確認列（不關主視窗）')}</span>
+                    <input
+                      type="checkbox"
+                      checked={computerCfg.floating_approval_hud !== false}
+                      onChange={(e) => setComputerCfg({ ...computerCfg, floating_approval_hud: e.target.checked })}
+                      className="accent-amber-500"
+                    />
+                  </label>
+
                   <label className="flex items-center justify-between p-2.5 rounded-xl bg-black/30 border border-white/10 cursor-pointer">
                     <span className="text-slate-300">{t('computer_corner_failsafe', '左上角滑鼠急停 (0,0 Failsafe)')}</span>
                     <input
@@ -1682,42 +1781,68 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     />
                   </label>
 
-                  <label
-                    className={`flex items-center justify-between p-2.5 rounded-xl bg-black/30 border border-white/10 ${
-                      computerCaps && !computerCaps.is_local ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'
-                    }`}
-                    title={computerCaps && !computerCaps.is_local ? t('computer_localhost_only_tip', '僅限本機 localhost 修改總開關與遠端授權') : ''}
+                  <Tooltip
+                    content={t('computer_localhost_only_tip', '僅限本機 localhost 修改總開關與遠端授權')}
+                    placement="top"
+                    className="flex w-full sm:col-span-2"
+                    disabled={!(computerCaps && !computerCaps.is_local)}
                   >
-                    <span className="text-slate-300">{t('computer_allow_remote', '允許遠端連線操控電腦')}</span>
-                    <input
-                      type="checkbox"
-                      disabled={computerCaps ? !computerCaps.is_local : false}
-                      checked={computerCfg.allow_remote}
-                      onChange={(e) => setComputerCfg({ ...computerCfg, allow_remote: e.target.checked })}
-                      className="accent-rose-500"
-                    />
-                  </label>
+                    <label
+                      className={`w-full flex items-center justify-between p-2.5 rounded-xl bg-black/30 border border-white/10 ${
+                        computerCaps && !computerCaps.is_local ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'
+                      }`}
+                    >
+                      <span className="text-slate-300">{t('computer_allow_remote', '允許遠端連線操控電腦')}</span>
+                      <input
+                        type="checkbox"
+                        disabled={computerCaps ? !computerCaps.is_local : false}
+                        checked={computerCfg.allow_remote}
+                        onChange={(e) => setComputerCfg({ ...computerCfg, allow_remote: e.target.checked })}
+                        className="accent-rose-500"
+                      />
+                    </label>
+                  </Tooltip>
                 </div>
 
                 {computerCaps && (
-                  <div className="p-3 rounded-xl bg-black/35 border border-white/10 text-[11px] text-slate-300 space-y-1 font-mono">
-                    <div>
-                      OS: {computerCaps.os} {computerCaps.os_release} | Display:{' '}
-                      {computerCaps.display_available
-                        ? `${computerCaps.screen_width}x${computerCaps.screen_height}`
-                        : 'Headless / No Display'}
-                    </div>
-                    <div className="text-slate-400">
-                      Backends:{' '}
-                      {Object.entries({ ...computerCaps.native_tools, ...computerCaps.optional_libs })
-                        .filter(([, v]) => v)
-                        .map(([k]) => k)
-                        .join(', ') || 'none'}
+                  <div className="p-3 rounded-xl bg-black/35 border border-white/10 text-[11px] text-slate-300 space-y-2">
+                    <div className="font-mono space-y-1">
+                      <div>
+                        OS: {computerCaps.os} {computerCaps.os_release} | Display:{' '}
+                        {computerCaps.display_available
+                          ? `${computerCaps.screen_width}x${computerCaps.screen_height}`
+                          : 'Headless / No Display'}
+                      </div>
+                      <div className="text-slate-400">
+                        Backends:{' '}
+                        {Object.entries({ ...computerCaps.native_tools, ...computerCaps.optional_libs })
+                          .filter(([, v]) => v)
+                          .map(([k]) => k)
+                          .join(', ') || 'none'}
+                      </div>
                     </div>
                     {computerCaps.warnings && computerCaps.warnings.length > 0 && (
-                      <div className="text-amber-300 flex items-start gap-1.5 pt-1 font-sans">
+                      <div className="text-amber-300 flex items-start gap-1.5 pt-1">
                         <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
                         <span>{computerCaps.warnings.join(' ')}</span>
+                      </div>
+                    )}
+
+                    <div className="pt-1 flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={handleRepairComputerEnv}
+                        disabled={isRepairingComputer}
+                        className="px-3 py-1.5 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/35 text-cyan-200 font-medium text-[11px] inline-flex items-center gap-1.5 transition-colors disabled:opacity-50"
+                      >
+                        {isRepairingComputer ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Wrench className="w-3.5 h-3.5" />}
+                        <span>{isRepairingComputer ? t('computer_repairing', '檢測修復中...') : t('computer_diagnose_repair_btn', '一鍵檢測與修復環境')}</span>
+                      </button>
+                    </div>
+
+                    {computerRepairMsg && (
+                      <div className="p-2 rounded-lg bg-black/45 border border-white/10 text-[11px] text-slate-200 whitespace-pre-line">
+                        {computerRepairMsg}
                       </div>
                     )}
                   </div>

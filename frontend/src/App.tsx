@@ -1150,6 +1150,8 @@ export const App: React.FC = () => {
                   screen_height: data.screen_height,
                   cursor_x: data.cursor_x,
                   cursor_y: data.cursor_y,
+                  agent_cursor_x: data.agent_cursor_x,
+                  agent_cursor_y: data.agent_cursor_y,
                   active_window: data.active_window,
                   marker: data.marker,
                   display_available: true,
@@ -1318,6 +1320,24 @@ export const App: React.FC = () => {
 
   return (
     <div className="relative w-screen h-screen overflow-hidden flex bg-[#111113] text-zinc-100 font-['Inter',sans-serif]">
+      {/* Full-viewport animated collaboration aura while Agent controls the computer */}
+      {mode === 'computer' && isStreaming && (
+        <div className="fixed inset-0 z-50 pointer-events-none computer-active-frame overflow-hidden">
+          <div className="absolute inset-x-0 top-0 h-24 bg-gradient-to-b from-cyan-400/15 to-transparent computer-scan-beam" />
+          <div className="absolute top-3 left-1/2 -translate-x-1/2 px-3.5 py-1.5 rounded-full bg-[#0B0B10]/90 border border-cyan-400/45 shadow-[0_0_24px_rgba(34,211,238,0.28)] backdrop-blur-md flex items-center gap-2 text-[11px] font-semibold text-cyan-100 pointer-events-auto">
+            <span className="w-2 h-2 rounded-full bg-cyan-400 animate-ping" />
+            <span>{t('computer_fullscreen_banner', '✦ Aether 正在協作操控電腦 · 滑鼠移至左上角 (0,0) 或點擊急停可隨時中止')}</span>
+            <button
+              type="button"
+              onClick={handleEmergencyStop}
+              className="ml-1 px-2 py-0.5 rounded-full bg-rose-500/25 hover:bg-rose-500/40 border border-rose-400/50 text-rose-200 text-[10px] transition-colors"
+            >
+              {t('computer_emergency_stop_short', '緊急停止')}
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Background hook (no-op in Obsidian Studio) */}
       <LiquidBackground state={agentState} />
 

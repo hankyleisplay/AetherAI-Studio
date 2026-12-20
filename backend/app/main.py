@@ -30,11 +30,15 @@ from backend.app.computer import (
     active_session_ids as active_computer_sessions,
     capture_screen as computer_capture_screen,
     delete_session_captures,
+    diagnose_environment as computer_diagnose,
     emergency_stop_all as emergency_stop_computer,
     get_active_window as computer_active_window,
     get_capabilities as computer_capabilities,
     get_capture_path as computer_capture_path,
     get_computer_config,
+    has_display as computer_has_display,
+    overlay_manager,
+    repair_environment as computer_repair,
     request_stop as request_computer_stop,
     resolve_approval as resolve_computer_approval,
     save_computer_config,
@@ -86,6 +90,7 @@ async def lifespan(app: FastAPI):
         ollama_start.cancel()
     try:
         emergency_stop_computer()
+        overlay_manager.stop()
     except Exception as e:
         print(f"[ComputerControl] Shutdown warning: {e}")
     # Stop background coding servers & the Ollama this app started; frees ports & GPU memory
@@ -866,9 +871,32 @@ async def computer_preview(request: Request, payload: Optional[ComputerPreviewPa
             "active_window": aw,
         }
     except DisplayUnavailableError as e:
-        return {"success": False, "display_available": False, "error": str(e)}
+        return {
+            "success": False,
+            "display_available": False,
+            "error_code": "display_unavailable",
+            "repairable": False,
+            "error": str(e),
+        }
     except Exception as e:
-        return {"success": False, "display_available": False, "error": str(e)}
+        err_str = str(e)
+        low = err_str.lower()
+        code = "amsi_blocked" if ("scriptcontainedmaliciouscontent" in low or "amsi" in low) else "capture_failed"
+        return {
+            "success": False,
+            "display_available": computer_has_display(),
+            "error_code": code,
+            "repairable": True,
+            "error": err_str,
+        }
+
+@app.get("/api/computer/diagnose")
+async def computer_get_diagnose():
+    return await asyncio.to_thread(computer_diagnose)
+
+@app.post("/api/computer/repair")
+async def computer_run_repair(request: Request):
+    return await asyncio.to_thread(computer_repair, is_local=_is_local_request(request))
 
 @app.get("/api/computer/screenshot/{capture_id}")
 async def computer_get_screenshot(capture_id: str):

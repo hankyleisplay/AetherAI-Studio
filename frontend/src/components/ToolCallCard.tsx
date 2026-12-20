@@ -51,6 +51,7 @@ import {
 import { ToolCall } from '../types';
 import { useI18n } from '../i18n/I18nContext';
 import { DiffView } from './DiffView';
+import { Tooltip } from './Tooltip';
 
 interface ToolCallCardProps {
   tool: ToolCall;
@@ -430,25 +431,47 @@ export const ToolCallCard: React.FC<ToolCallCardProps> = ({ tool }) => {
             placeholder={t('approval_feedback_placeholder', '（選填）拒絕時告訴 Agent 應該怎麼做，按 Enter 送出')}
             className="w-full px-2.5 py-1.5 rounded-lg bg-[#09090B] border border-white/[0.09] text-[11px] text-zinc-200 placeholder:text-zinc-500 focus:outline-none focus:border-amber-400/50"
           />
+          {tool.approval.endpoint === 'computer' && (
+            <div className="text-[10px] text-violet-200/80 bg-violet-500/[0.08] border border-violet-500/20 rounded-md px-2 py-1">
+              {t('computer_approval_keep_open_hint', '提示：確認過程中不會關閉或最小化主視窗；你也可以直接點擊桌面底部的懸浮確認列核准或拒絕。')}
+            </div>
+          )}
+
           <div className="flex items-center gap-2">
-            <button
-              type="button"
-              disabled={isResolving}
-              onClick={() => resolveApproval(true)}
-              className="px-3 py-1.5 rounded-lg text-[11px] font-medium bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 hover:bg-emerald-500/25 flex items-center gap-1.5 disabled:opacity-50"
+            <Tooltip
+              title={t('approval_approve', '允許')}
+              badge="Allow"
+              badgeTone="emerald"
+              placement="top"
+              content={t('computer_approve_btn_tip', '核准執行此動作（若為協作滑鼠模式，Aether 會以虛擬游標操作並在完成後歸還你的實體滑鼠）。')}
             >
-              <Check className="w-3.5 h-3.5" />
-              {t('approval_approve', '允許')}
-            </button>
-            <button
-              type="button"
-              disabled={isResolving}
-              onClick={() => resolveApproval(false)}
-              className="px-3 py-1.5 rounded-lg text-[11px] font-medium bg-red-500/15 text-red-300 border border-red-500/30 hover:bg-red-500/25 flex items-center gap-1.5 disabled:opacity-50"
+              <button
+                type="button"
+                disabled={isResolving}
+                onClick={() => resolveApproval(true)}
+                className="px-3 py-1.5 rounded-lg text-[11px] font-medium bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 hover:bg-emerald-500/25 flex items-center gap-1.5 disabled:opacity-50"
+              >
+                <Check className="w-3.5 h-3.5" />
+                {t('approval_approve', '允許')}
+              </button>
+            </Tooltip>
+            <Tooltip
+              title={t('approval_reject', '拒絕')}
+              badge="Deny"
+              badgeTone="rose"
+              placement="top"
+              content={t('computer_reject_btn_tip', '略過這個動作；若有填寫上方備註，AI 會依照你的回饋調整下一步。')}
             >
-              <X className="w-3.5 h-3.5" />
-              {t('approval_reject', '拒絕')}
-            </button>
+              <button
+                type="button"
+                disabled={isResolving}
+                onClick={() => resolveApproval(false)}
+                className="px-3 py-1.5 rounded-lg text-[11px] font-medium bg-red-500/15 text-red-300 border border-red-500/30 hover:bg-red-500/25 flex items-center gap-1.5 disabled:opacity-50"
+              >
+                <X className="w-3.5 h-3.5" />
+                {t('approval_reject', '拒絕')}
+              </button>
+            </Tooltip>
           </div>
         </div>
       )}

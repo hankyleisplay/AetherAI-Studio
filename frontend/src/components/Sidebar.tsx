@@ -24,6 +24,7 @@ import {
 import { Session, Persona, Message, CodeExecutionMode, AppMode, ComputerExecutionMode } from '../types';
 import { useI18n } from '../i18n/I18nContext';
 import { APP_VERSION } from '../version';
+import { Tooltip } from './Tooltip';
 
 interface SidebarProps {
   sessions: Session[];
@@ -511,93 +512,164 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   <Monitor className="w-3.5 h-3.5 text-violet-400" />
                   <span>{t('computer_mode_short', '電腦操控')}</span>
                 </span>
-                <span className="text-[10px] font-mono text-zinc-500">Failsafe (0,0)</span>
+                <Tooltip
+                  title={t('computer_failsafe_title', '左上角實體緊急停止')}
+                  badge="(0, 0)"
+                  badgeTone="rose"
+                  placement="right"
+                  content={t('computer_failsafe_hint', '提示：隨時將實體滑鼠移至螢幕最左上角 (0, 0) 即可立即強制中止自動化。')}
+                >
+                  <span className="text-[10px] font-mono text-zinc-500 hover:text-zinc-300 cursor-help underline decoration-dotted underline-offset-2">
+                    Failsafe (0,0)
+                  </span>
+                </Tooltip>
               </div>
 
               <div className="grid grid-cols-3 gap-1">
-                <button
-                  type="button"
-                  onClick={() => onComputerExecutionModeChange?.('confirm')}
-                  className={`py-1 px-1 rounded text-center transition-colors border ${
-                    computerExecutionMode === 'confirm'
-                      ? 'bg-amber-500/15 text-amber-200 border-amber-500/35 font-medium'
-                      : 'bg-[#111113] text-zinc-400 hover:text-zinc-200 border-transparent'
-                  }`}
-                  title={t('computer_mode_confirm_tip', '每次變更操作前先呈現預覽並等待確認')}
+                <Tooltip
+                  title={t('computer_mode_confirm', '確認')}
+                  badge={t('computer_mode_confirm_badge', '推薦')}
+                  badgeTone="amber"
+                  placement="right"
+                  className="flex w-full"
+                  content={t('computer_mode_confirm_tip', '只讀截圖與系統檢視自動執行；任何會移動滑鼠、輸入文字、開啟程式或修改檔案的動作，都會先於畫面標記目標並顯示懸浮確認列等待你核准。')}
                 >
-                  <div className="text-[10px] flex items-center justify-center gap-1">
-                    <ShieldCheck className="w-3 h-3" />
-                    <span>{t('computer_mode_confirm', '確認')}</span>
-                  </div>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onComputerExecutionModeChange?.('auto')}
-                  className={`py-1 px-1 rounded text-center transition-colors border ${
-                    computerExecutionMode === 'auto'
-                      ? 'bg-emerald-500/15 text-emerald-200 border-emerald-500/35 font-medium'
-                      : 'bg-[#111113] text-zinc-400 hover:text-zinc-200 border-transparent'
-                  }`}
-                  title={t('computer_mode_auto_tip', '自動執行一般操作，高風險指令仍需確認')}
+                  <button
+                    type="button"
+                    onClick={() => onComputerExecutionModeChange?.('confirm')}
+                    className={`w-full py-1 px-1 rounded text-center transition-colors border ${
+                      computerExecutionMode === 'confirm'
+                        ? 'bg-amber-500/15 text-amber-200 border-amber-500/35 font-medium'
+                        : 'bg-[#111113] text-zinc-400 hover:text-zinc-200 border-transparent'
+                    }`}
+                  >
+                    <div className="text-[10px] flex items-center justify-center gap-1">
+                      <ShieldCheck className="w-3 h-3" />
+                      <span>{t('computer_mode_confirm', '確認')}</span>
+                    </div>
+                  </button>
+                </Tooltip>
+                <Tooltip
+                  title={t('computer_mode_auto', '自動')}
+                  badge={t('computer_mode_auto_badge', '高效')}
+                  badgeTone="emerald"
+                  placement="right"
+                  className="flex w-full"
+                  content={t('computer_mode_auto_tip', '一般滑鼠點擊、打字、視窗切換與開啟程式會由 Agent 自主連續執行；唯有刪除檔案、強制結束程序、毀滅性指令或鎖定螢幕等高風險動作才會暫停請求確認。')}
                 >
-                  <div className="text-[10px] flex items-center justify-center gap-1">
-                    <Zap className="w-3 h-3" />
-                    <span>{t('computer_mode_auto', '自動')}</span>
-                  </div>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onComputerExecutionModeChange?.('observe')}
-                  className={`py-1 px-1 rounded text-center transition-colors border ${
-                    computerExecutionMode === 'observe'
-                      ? 'bg-sky-500/15 text-sky-200 border-sky-500/35 font-medium'
-                      : 'bg-[#111113] text-zinc-400 hover:text-zinc-200 border-transparent'
-                  }`}
-                  title={t('computer_mode_observe_tip', '僅允許唯讀截圖與系統檢視，禁止任何操作')}
+                  <button
+                    type="button"
+                    onClick={() => onComputerExecutionModeChange?.('auto')}
+                    className={`w-full py-1 px-1 rounded text-center transition-colors border ${
+                      computerExecutionMode === 'auto'
+                        ? 'bg-emerald-500/15 text-emerald-200 border-emerald-500/35 font-medium'
+                        : 'bg-[#111113] text-zinc-400 hover:text-zinc-200 border-transparent'
+                    }`}
+                  >
+                    <div className="text-[10px] flex items-center justify-center gap-1">
+                      <Zap className="w-3 h-3" />
+                      <span>{t('computer_mode_auto', '自動')}</span>
+                    </div>
+                  </button>
+                </Tooltip>
+                <Tooltip
+                  title={t('computer_mode_observe', '觀察')}
+                  badge={t('computer_mode_observe_badge', '唯讀')}
+                  badgeTone="sky"
+                  placement="right"
+                  className="flex w-full"
+                  content={t('computer_mode_observe_tip', '嚴格禁止任何會改變電腦狀態的操作（包含點擊、鍵盤輸入、啟動程式與修改檔案）。AI 僅能截圖、查看視窗與系統狀態，並為你提供操作指引。')}
                 >
-                  <div className="text-[10px] flex items-center justify-center gap-1">
-                    <Eye className="w-3 h-3" />
-                    <span>{t('computer_mode_observe', '觀察')}</span>
-                  </div>
-                </button>
+                  <button
+                    type="button"
+                    onClick={() => onComputerExecutionModeChange?.('observe')}
+                    className={`w-full py-1 px-1 rounded text-center transition-colors border ${
+                      computerExecutionMode === 'observe'
+                        ? 'bg-sky-500/15 text-sky-200 border-sky-500/35 font-medium'
+                        : 'bg-[#111113] text-zinc-400 hover:text-zinc-200 border-transparent'
+                    }`}
+                  >
+                    <div className="text-[10px] flex items-center justify-center gap-1">
+                      <Eye className="w-3 h-3" />
+                      <span>{t('computer_mode_observe', '觀察')}</span>
+                    </div>
+                  </button>
+                </Tooltip>
+              </div>
+
+              <div className={`px-2 py-1 rounded text-[10px] leading-snug border ${
+                computerExecutionMode === 'confirm'
+                  ? 'bg-amber-500/[0.07] border-amber-500/20 text-amber-200/90'
+                  : computerExecutionMode === 'auto'
+                    ? 'bg-emerald-500/[0.07] border-emerald-500/20 text-emerald-200/90'
+                    : 'bg-sky-500/[0.07] border-sky-500/20 text-sky-200/90'
+              }`}>
+                {computerExecutionMode === 'confirm'
+                  ? t('computer_mode_confirm_short_desc', '變更操作前顯示懸浮確認列（不關主視窗）')
+                  : computerExecutionMode === 'auto'
+                    ? t('computer_mode_auto_short_desc', '一般操作自主執行，高風險操作仍確認')
+                    : t('computer_mode_observe_short_desc', '僅限唯讀檢視與截圖，禁止任何修改')}
               </div>
 
               <div className="grid grid-cols-2 gap-1">
                 {onToggleComputerMonitor && (
-                  <button
-                    type="button"
-                    onClick={onToggleComputerMonitor}
-                    className={`py-1.5 px-2 rounded-md text-[11px] flex items-center justify-center gap-1.5 transition-colors border ${
-                      isComputerMonitorOpen
-                        ? 'bg-violet-500/15 text-violet-200 border-violet-500/35 font-medium'
-                        : 'bg-[#0E0E10] text-zinc-400 hover:text-zinc-100 border-white/[0.07]'
-                    }`}
+                  <Tooltip
+                    title={t('computer_monitor_title', '即時桌面監看')}
+                    placement="right"
+                    className="flex w-full"
+                    content={t('computer_monitor_toggle_tip', '開啟或收合右側即時桌面預覽、協作滑鼠控制與一鍵修復面板。')}
                   >
-                    <Monitor className="w-3 h-3" />
-                    <span>{t('computer_monitor_short', '螢幕監看')}</span>
-                  </button>
+                    <button
+                      type="button"
+                      onClick={onToggleComputerMonitor}
+                      className={`w-full py-1.5 px-2 rounded-md text-[11px] flex items-center justify-center gap-1.5 transition-colors border ${
+                        isComputerMonitorOpen
+                          ? 'bg-violet-500/15 text-violet-200 border-violet-500/35 font-medium'
+                          : 'bg-[#0E0E10] text-zinc-400 hover:text-zinc-100 border-white/[0.07]'
+                      }`}
+                    >
+                      <Monitor className="w-3 h-3" />
+                      <span>{t('computer_monitor_short', '螢幕監看')}</span>
+                    </button>
+                  </Tooltip>
                 )}
                 {onOpenSecuritySettings && (
-                  <button
-                    type="button"
-                    onClick={onOpenSecuritySettings}
-                    className="py-1.5 px-2 rounded-md text-[11px] flex items-center justify-center gap-1.5 bg-[#0E0E10] text-zinc-400 hover:text-zinc-100 border border-white/[0.07] transition-colors"
+                  <Tooltip
+                    title={t('computer_security_settings', '安全與權限設定')}
+                    placement="right"
+                    className="flex w-full"
+                    content={t('computer_security_settings_tip', '開啟「設定 → 外網與操控安全」調整全域開關、步驟上限、協作滑鼠與一鍵環境診斷。')}
                   >
-                    <ShieldCheck className="w-3 h-3" />
-                    <span>{t('computer_safety_btn', '安全設定')}</span>
-                  </button>
+                    <button
+                      type="button"
+                      onClick={onOpenSecuritySettings}
+                      className="w-full py-1.5 px-2 rounded-md text-[11px] flex items-center justify-center gap-1.5 bg-[#0E0E10] text-zinc-400 hover:text-zinc-100 border border-white/[0.07] transition-colors"
+                    >
+                      <ShieldCheck className="w-3 h-3" />
+                      <span>{t('computer_safety_btn', '安全設定')}</span>
+                    </button>
+                  </Tooltip>
                 )}
               </div>
 
               {isStreaming && onEmergencyStop && (
-                <button
-                  type="button"
-                  onClick={onEmergencyStop}
-                  className="w-full py-1.5 px-2 rounded-md bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/40 text-rose-200 text-[11px] font-semibold flex items-center justify-center gap-1.5 animate-pulse"
+                <Tooltip
+                  title={t('computer_emergency_stop', '緊急停止所有操控')}
+                  badge="E-Stop"
+                  badgeTone="rose"
+                  placement="right"
+                  className="flex w-full"
+                  content={t('computer_emergency_stop_tip', '立即終止所有進行中的電腦操控回合、取消待核准動作並關閉螢幕光暈動畫。')}
                 >
-                  <OctagonAlert className="w-3.5 h-3.5 text-rose-400" />
-                  <span>{t('computer_emergency_stop_short', '緊急停止')}</span>
-                </button>
+                  <button
+                    type="button"
+                    onClick={onEmergencyStop}
+                    className="w-full py-1.5 px-2 rounded-md bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/40 text-rose-200 text-[11px] font-semibold flex items-center justify-center gap-1.5 animate-pulse"
+                  >
+                    <OctagonAlert className="w-3.5 h-3.5 text-rose-400" />
+                    <span>{t('computer_emergency_stop_short', '緊急停止')}</span>
+                  </button>
+                </Tooltip>
               )}
             </div>
           )}

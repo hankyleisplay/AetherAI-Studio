@@ -24,6 +24,7 @@ from backend.app.agent.core import is_vision_model
 from backend.app.coding.tools import truncate_middle
 from backend.app.computer import controller
 from backend.app.computer.config import get_computer_config, read_capture_base64
+from backend.app.computer.overlay import overlay_manager
 from backend.app.computer.tools import ComputerToolResult, ComputerToolset
 from backend.app.llm.provider import ModelConfig, UnifiedLLMClient, direct_connection_kwargs
 from backend.app.storage.database import db
@@ -69,7 +70,14 @@ def emergency_stop_all() -> int:
         request_stop(sid)
     for rid in list(_pending_approvals.keys()):
         resolve_approval(rid, False, "emergency_stop")
+    overlay_manager.set_active(False)
     return len(sids)
+
+
+overlay_manager.set_callbacks(
+    on_approve=resolve_approval,
+    on_emergency_stop=emergency_stop_all,
+)
 
 
 def active_session_ids() -> List[str]:
@@ -226,7 +234,9 @@ class ComputerAgent:
    - Coordinates for `mouse_action(x, y)` MUST be in the latest screenshot's **Image Coordinate Space** (`0..image_width`, `0..image_height`), NOT raw monitor resolution; the backend automatically scales to physical HiDPI & multi-monitor coordinates.
    - Verify the post-action screenshot before deciding your next step. If a click missed or a dialog popped up, adjust and try again.
 3. For multi-step workflows, call `todo_write` first to record an ordered plan, and update each step to `completed` as you go.
-4. Security & Privacy:
+4. Security, Collaboration & Window Protection:
+   - NEVER close, kill, or minimize the Aether AI Studio control window — keep it open so the user can monitor, collaborate, and confirm actions smoothly.
+   - When confirmation is needed, the user sees both the in-app card and a non-blocking floating desktop HUD; never attempt to dismiss it yourself.
    - Never type passwords, credit card numbers, or authentication secrets unless the user explicitly provided them and asked you to.
    - Never perform irreversible destructive operations without clear user intent.
 5. Call tools via the native tool-calling interface. Only if native tool calling is unavailable, output:
@@ -443,6 +453,9 @@ class ComputerAgent:
 
         if self.state.get("todos"):
             yield {"type": "todos", "todos": self.state["todos"]}
+        cc_live = self.tools._cfg()
+        if bool(cc_live.get("screen_overlay_animation", True)) or bool(cc_live.get("virtual_cursor_coop", True)):
+            overlay_manager.set_active(True, status="正在規劃電腦操控步驟...", mode=self.mode)
         yield {
             "type": "status",
             "stage": "thinking",
@@ -599,6 +612,8 @@ class ComputerAgent:
         finally:
             _stop_flags.pop(self.session_id, None)
             _running_toolsets.pop(self.session_id, None)
+            if not _stop_flags:
+                overlay_manager.set_active(False)
 
         notice = ""
         if ended_by == "max_steps":
@@ -704,6 +719,14 @@ class ComputerAgent:
         needs_approval = (self.mode == "confirm" and is_mutating) or (self.mode == "auto" and is_high_risk)
 
         if needs_approval:
+            # Record current non-Aether target window before approval so keyboard actions resume cleanly
+            try:
+                aw = await asyncio.to_thread(controller.get_active_window)
+                if aw and not controller.is_aether_window(aw) and aw.get("id"):
+                    self.state["last_target_hwnd"] = aw["id"]
+            except Exception:
+                pass
+
             request_id = uuid.uuid4().hex
             fut = asyncio.get_running_loop().create_future()
             _pending_approvals[request_id] = fut
@@ -721,6 +744,27 @@ class ComputerAgent:
                 "preview": preview,
                 "high_risk": is_high_risk,
             }
+
+            use_hud = bool(self.tools._cfg().get("floating_approval_hud", True))
+            if use_hud:
+                marker = preview.get("marker") or {}
+                mapping = self.tools._current_mapping()
+                px = py = to_px = to_py = None
+                if marker.get("x") is not None and marker.get("y") is not None:
+                    px, py = controller.map_to_physical(float(marker["x"]), float(marker["y"]), mapping)
+                if marker.get("to_x") is not None and marker.get("to_y") is not None:
+                    to_px, to_py = controller.map_to_physical(float(marker["to_x"]), float(marker["to_y"]), mapping)
+                summary_txt = str(preview.get("text") or preview.get("command") or preview.get("path") or json.dumps(args, ensure_ascii=False))
+                overlay_manager.show_approval(
+                    request_id=request_id,
+                    title=f"請求確認：{name}",
+                    summary=summary_txt,
+                    high_risk=is_high_risk,
+                    x=px,
+                    y=py,
+                    to_x=to_px,
+                    to_y=to_py,
+                )
             try:
                 decision = await asyncio.wait_for(fut, timeout=APPROVAL_TIMEOUT_S)
             except asyncio.TimeoutError:
@@ -728,6 +772,8 @@ class ComputerAgent:
             finally:
                 _pending_approvals.pop(request_id, None)
                 _approval_sessions.pop(request_id, None)
+                if use_hud:
+                    overlay_manager.hide_approval(request_id)
             approved, feedback = bool(decision.get("approved")), str(decision.get("feedback") or "")
             yield {
                 "type": "approval_resolved",
@@ -763,6 +809,8 @@ class ComputerAgent:
                 "screen_height": shot.get("screen_height"),
                 "cursor_x": shot.get("cursor_x"),
                 "cursor_y": shot.get("cursor_y"),
+                "agent_cursor_x": shot.get("agent_cursor_x"),
+                "agent_cursor_y": shot.get("agent_cursor_y"),
                 "active_window": shot.get("active_window"),
                 "marker": shot.get("marker"),
             }

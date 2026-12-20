@@ -23,6 +23,7 @@ import {
 } from 'lucide-react';
 import { ModelConfig, ToolDefinition, AgentState, Persona, AppMode, ComputerExecutionMode } from '../types';
 import { useI18n } from '../i18n/I18nContext';
+import { Tooltip } from './Tooltip';
 
 interface HeaderProps {
   onToggleSidebar: () => void;
@@ -284,18 +285,25 @@ export const Header: React.FC<HeaderProps> = ({
 
         {/* Computer Control Mode compact badge */}
         {showComputerBadge && (
-          <button
-            type="button"
-            onClick={() => onOpenSettings('security')}
-            className="flex items-center gap-1.5 px-2 py-1 rounded-md bg-[#18181B] hover:bg-[#222227] border border-violet-500/25 text-zinc-200 text-xs font-mono transition-colors min-w-0 ml-1"
+          <Tooltip
             title={t('computer_security_settings', '安全與權限設定')}
+            badge={computerExecutionMode?.toUpperCase()}
+            badgeTone="violet"
+            placement="bottom"
+            content={t('computer_security_settings_tip', '開啟「設定 → 外網與操控安全」調整全域開關、步驟上限、協作滑鼠與一鍵環境診斷。')}
           >
-            <Monitor className="w-3.5 h-3.5 text-violet-400 shrink-0" />
-            <span className="font-medium truncate max-w-[110px]">{t('computer_mode_short', '電腦操控')}</span>
-            <span className="text-[10px] px-1 py-0.5 rounded bg-violet-500/15 text-violet-200 uppercase shrink-0">
-              {computerExecutionMode}
-            </span>
-          </button>
+            <button
+              type="button"
+              onClick={() => onOpenSettings('security')}
+              className="flex items-center gap-1.5 px-2 py-1 rounded-md bg-[#18181B] hover:bg-[#222227] border border-violet-500/25 text-zinc-200 text-xs font-mono transition-colors min-w-0 ml-1"
+            >
+              <Monitor className="w-3.5 h-3.5 text-violet-400 shrink-0" />
+              <span className="font-medium truncate max-w-[110px]">{t('computer_mode_short', '電腦操控')}</span>
+              <span className="text-[10px] px-1 py-0.5 rounded bg-violet-500/15 text-violet-200 uppercase shrink-0">
+                {computerExecutionMode}
+              </span>
+            </button>
+          </Tooltip>
         )}
       </div>
 
@@ -303,31 +311,43 @@ export const Header: React.FC<HeaderProps> = ({
       <div ref={rightGroupRef} className="flex items-center gap-1 shrink-0">
         {/* Computer Mode: Emergency Stop + Desktop Monitor */}
         {mode === 'computer' && isStreaming && onEmergencyStop && (
-          <button
-            type="button"
-            onClick={onEmergencyStop}
-            className="flex items-center gap-1.5 h-8 px-2.5 rounded-lg text-xs font-semibold bg-rose-500/20 hover:bg-rose-500/30 text-rose-200 border border-rose-500/40 shrink-0 animate-pulse"
+          <Tooltip
             title={t('computer_emergency_stop', '緊急停止所有操控')}
+            badge="E-Stop"
+            badgeTone="rose"
+            placement="bottom"
+            content={t('computer_emergency_stop_tip', '立即終止所有進行中的電腦操控回合、取消待核准動作並關閉螢幕光暈動畫。')}
           >
-            <OctagonAlert className="w-3.5 h-3.5 text-rose-400 shrink-0" />
-            {showButtonLabels && <span className="whitespace-nowrap">{t('computer_emergency_stop_short', '緊急停止')}</span>}
-          </button>
+            <button
+              type="button"
+              onClick={onEmergencyStop}
+              className="flex items-center gap-1.5 h-8 px-2.5 rounded-lg text-xs font-semibold bg-rose-500/20 hover:bg-rose-500/30 text-rose-200 border border-rose-500/40 shrink-0 animate-pulse"
+            >
+              <OctagonAlert className="w-3.5 h-3.5 text-rose-400 shrink-0" />
+              {showButtonLabels && <span className="whitespace-nowrap">{t('computer_emergency_stop_short', '緊急停止')}</span>}
+            </button>
+          </Tooltip>
         )}
 
         {mode === 'computer' && onToggleComputerMonitor && showTerminalBtn && (
-          <button
-            type="button"
-            onClick={onToggleComputerMonitor}
-            className={`flex items-center gap-1.5 h-8 px-2.5 rounded-lg text-xs font-medium transition-colors shrink-0 border ${
-              isComputerMonitorOpen
-                ? 'bg-violet-500/15 text-violet-200 border-violet-500/35'
-                : 'text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.06] border-transparent'
-            }`}
+          <Tooltip
             title={t('computer_monitor_title', '即時桌面監看')}
+            placement="bottom"
+            content={t('computer_monitor_toggle_tip', '開啟或收合右側即時桌面預覽、協作滑鼠控制與一鍵修復面板。')}
           >
-            <Monitor className="w-3.5 h-3.5 shrink-0" />
-            {showButtonLabels && <span className="whitespace-nowrap">{t('computer_monitor_short', '螢幕監看')}</span>}
-          </button>
+            <button
+              type="button"
+              onClick={onToggleComputerMonitor}
+              className={`flex items-center gap-1.5 h-8 px-2.5 rounded-lg text-xs font-medium transition-colors shrink-0 border ${
+                isComputerMonitorOpen
+                  ? 'bg-violet-500/15 text-violet-200 border-violet-500/35'
+                  : 'text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.06] border-transparent'
+              }`}
+            >
+              <Monitor className="w-3.5 h-3.5 shrink-0" />
+              {showButtonLabels && <span className="whitespace-nowrap">{t('computer_monitor_short', '螢幕監看')}</span>}
+            </button>
+          </Tooltip>
         )}
 
         {/* Code Mode: Interactive Terminal */}

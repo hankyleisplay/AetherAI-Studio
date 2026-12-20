@@ -569,5 +569,134 @@ class TestComputerAgentLoop(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(len(m["images"]), 1)
 
 
+class TestCollaborationAndRepair(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self._prev_cfg = db.get_setting("computer_control_config")
+
+    def tearDown(self):
+        db.set_setting("computer_control_config", self._prev_cfg)
+
+    def test_new_collaboration_config_flags(self):
+        cfg = save_computer_config(
+            {
+                "virtual_cursor_coop": False,
+                "screen_overlay_animation": True,
+                "floating_approval_hud": False,
+            },
+            is_local=True,
+        )
+        self.assertFalse(cfg["virtual_cursor_coop"])
+        self.assertTrue(cfg["screen_overlay_animation"])
+        self.assertFalse(cfg["floating_approval_hud"])
+
+        reloaded = get_computer_config()
+        self.assertFalse(reloaded["virtual_cursor_coop"])
+        self.assertTrue(reloaded["screen_overlay_animation"])
+        self.assertFalse(reloaded["floating_approval_hud"])
+
+    def test_pure_python_png_encoder(self):
+        from backend.app.computer.controller import _encode_bgra_to_png_pure
+
+        w, h = 440, 240
+        # Simple solid BGRA image (blue-green gradient)
+        bgra = bytes([40, 120, 200, 255] * (w * h))
+        png_bytes, out_w, out_h = _encode_bgra_to_png_pure(
+            bgra, w, h, max_width=220, grid=True, cursor_ratio_xy=(0.5, 0.5)
+        )
+        self.assertTrue(png_bytes.startswith(b"\x89PNG\r\n\x1a\n"))
+        self.assertEqual(out_w, 220)
+        self.assertEqual(out_h, 120)
+        self.assertIn(b"IHDR", png_bytes)
+        self.assertIn(b"IDAT", png_bytes)
+        self.assertIn(b"IEND", png_bytes)
+
+    def test_aether_self_window_protection(self):
+        from backend.app.computer.controller import ComputerControlError, is_aether_window, set_window_state
+
+        self.assertTrue(is_aether_window({"title": "Aether AI Studio", "pid": 99999}))
+        self.assertTrue(is_aether_window({"title": "http://localhost:8000", "pid": 99999}))
+        self.assertTrue(is_aether_window({"title": "Other Window", "pid": os.getpid()}))
+        self.assertFalse(is_aether_window({"title": "Notepad", "pid": 99999}))
+
+        with patch(
+            "backend.app.computer.controller._find_window",
+            return_value={"id": 12345, "title": "Aether AI Studio", "pid": 99999},
+        ):
+            with self.assertRaises(ComputerControlError):
+                set_window_state("Aether AI Studio", "close")
+            with self.assertRaises(ComputerControlError):
+                set_window_state("Aether AI Studio", "minimize")
+
+    def test_collaborative_cursor_restoration(self):
+        from backend.app.computer import controller
+
+        restored_calls = []
+        with patch.object(controller, "has_display", return_value=True), \
+             patch.object(controller, "get_cursor_pos", return_value=(150, 260)), \
+             patch.object(controller, "_restore_physical_cursor", side_effect=lambda p: restored_calls.append(p)), \
+             patch("backend.app.computer.controller.shutil.which", return_value="/usr/bin/xdotool"), \
+             patch("backend.app.computer.controller.subprocess.run"):
+            controller.mouse_click(700, 500, button="left", clicks=1, failsafe=True, restore_cursor=True)
+        self.assertEqual(restored_calls, [(150, 260)])
+
+    def test_overlay_manager_serialization_and_dispatch(self):
+        from backend.app.computer.overlay import OverlayManager
+
+        om = OverlayManager()
+        serialized = om.serialize_command({"cmd": "cursor_click", "x": 100, "y": 200, "label": "點擊"})
+        self.assertTrue(serialized.endswith("\n"))
+        parsed = json.loads(serialized)
+        self.assertEqual(parsed["cmd"], "cursor_click")
+        self.assertEqual(parsed["label"], "點擊")
+
+        got_approve = []
+        got_stop = []
+        om.set_callbacks(
+            on_approve=lambda rid, ok, fb: got_approve.append((rid, ok, fb)),
+            on_emergency_stop=lambda: got_stop.append(True),
+        )
+        om.dispatch_event({"event": "approve", "request_id": "req_123", "approved": True, "feedback": ""})
+        om.dispatch_event({"event": "emergency_stop"})
+        self.assertEqual(got_approve, [("req_123", True, "")])
+        self.assertEqual(got_stop, [True])
+
+    async def test_diagnose_repair_and_amsi_preview_classification(self):
+        save_computer_config({"enabled": True, "allow_remote": False}, is_local=True)
+
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1"
+        ) as client:
+            diag_res = await client.get("/api/computer/diagnose")
+            self.assertEqual(diag_res.status_code, 200)
+            diag = diag_res.json()
+            self.assertIn("checks", diag)
+            self.assertIn("summary", diag)
+            self.assertIn("can_auto_repair", diag)
+
+            # AMSI error must NOT be misclassified as headless/no-display when display is available
+            with patch("backend.app.main.computer_has_display", return_value=True), \
+                 patch(
+                     "backend.app.main.computer_capture_screen",
+                     side_effect=RuntimeError("FullyQualifiedErrorId : ScriptContainedMaliciousContent"),
+                 ):
+                prev_res = await client.post("/api/computer/preview", json={"monitor": 0})
+                self.assertEqual(prev_res.status_code, 200)
+                body = prev_res.json()
+                self.assertFalse(body["success"])
+                self.assertTrue(body["display_available"])
+                self.assertEqual(body["error_code"], "amsi_blocked")
+                self.assertTrue(body["repairable"])
+
+            # Repair endpoint returns structured result (mock subprocess so tests stay offline/hermetic)
+            fake_proc = type("FakeRes", (), {"returncode": 0, "stdout": b"", "stderr": b""})()
+            with patch("backend.app.computer.controller.subprocess.run", return_value=fake_proc):
+                rep_res = await client.post("/api/computer/repair")
+                self.assertEqual(rep_res.status_code, 200)
+                rep = rep_res.json()
+                self.assertIn("steps", rep)
+                self.assertIn("diagnosis", rep)
+                self.assertIn("capabilities", rep)
+
+
 if __name__ == "__main__":
     unittest.main()

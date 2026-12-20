@@ -22,6 +22,7 @@ import psutil
 from backend.app.coding.tools import _decode, _kill_tree, _shell_command, truncate_middle
 from backend.app.computer import controller
 from backend.app.computer.config import get_computer_config
+from backend.app.computer.overlay import overlay_manager
 from backend.app.config import child_process_env
 
 IS_WINDOWS = platform.system() == "Windows"
@@ -682,6 +683,8 @@ class ComputerToolset:
         **_kwargs: Any,
     ) -> ComputerToolResult:
         cfg = self._cfg()
+        if bool(cfg.get("screen_overlay_animation", True)):
+            overlay_manager.set_status("正在擷取桌面畫面...", flash="scan")
         use_grid = bool(cfg.get("show_coordinate_grid", True)) if grid is None else bool(grid)
         reg_tuple: Optional[Tuple[int, int, int, int]] = None
         if isinstance(region, (list, tuple)) and len(region) == 4:
@@ -708,7 +711,7 @@ class ComputerToolset:
             f"- 實體螢幕區域 (Physical): left={shot['screen_left']}, top={shot['screen_top']}, {shot['screen_width']} x {shot['screen_height']}\n"
             f"- 游標位置: {cursor_str} | 作用中視窗: {win_label}"
         )
-        display = {
+        display: Dict[str, Any] = {
             "kind": "computer",
             "action": "screen_capture",
             "screenshot_url": shot["url"],
@@ -717,6 +720,12 @@ class ComputerToolset:
             "screen_width": shot["screen_width"],
             "screen_height": shot["screen_height"],
         }
+        if self.state.get("agent_cursor_img"):
+            ax, ay = self.state["agent_cursor_img"]
+            display["agent_cursor_x"] = ax
+            display["agent_cursor_y"] = ay
+            shot["agent_cursor_x"] = ax
+            shot["agent_cursor_y"] = ay
         return ComputerToolResult(True, out, display=display, screenshot={**shot, "active_window": active_win})
 
     def _mouse_action(
@@ -734,6 +743,8 @@ class ComputerToolset:
     ) -> ComputerToolResult:
         cfg = self._cfg()
         failsafe = bool(cfg.get("corner_failsafe", True))
+        coop = bool(cfg.get("virtual_cursor_coop", True))
+        anim = bool(cfg.get("screen_overlay_animation", True))
         act = str(action or "click").strip().lower()
         mapping = self._current_mapping()
 
@@ -748,24 +759,50 @@ class ComputerToolset:
             px, py = controller.map_to_physical(img_x, img_y, mapping)
 
         marker: Dict[str, Any] = {"x": img_x, "y": img_y}
+        self.state["agent_cursor_img"] = (img_x, img_y)
+        agent_cursor_out: Tuple[float, float] = (img_x, img_y)
+
+        if anim or coop:
+            if act == "drag" and to_x is not None and to_y is not None:
+                px2_anim, py2_anim = controller.map_to_physical(float(to_x), float(to_y), mapping)
+                overlay_manager.set_status("Aether 虛擬滑鼠正在拖曳...")
+                overlay_manager.cursor_drag(px, py, px2_anim, py2_anim)
+                agent_cursor_out = (float(to_x), float(to_y))
+                self.state["agent_cursor_img"] = agent_cursor_out
+            elif act == "move":
+                overlay_manager.set_status(f"移動至 ({int(round(img_x))}, {int(round(img_y))})")
+                overlay_manager.cursor_move(px, py, label="移動")
+            elif act == "scroll":
+                overlay_manager.set_status("正在捲動畫面...")
+                overlay_manager.cursor_move(px, py, label="捲動")
+            elif act in ("click", "double_click", "triple_click", "right_click", "middle_click"):
+                btn_lbl = "right" if act == "right_click" else ("middle" if act == "middle_click" else button)
+                cnt_lbl = 3 if act == "triple_click" else (2 if act == "double_click" else 1)
+                overlay_manager.set_status(f"虛擬滑鼠操作 ({int(round(img_x))}, {int(round(img_y))})")
+                overlay_manager.cursor_click(px, py, button=btn_lbl, clicks=cnt_lbl)
+            time.sleep(0.22)
 
         if act == "move":
-            controller.mouse_move(px, py, failsafe=failsafe)
-            desc = f"移動滑鼠至 ({int(round(img_x))}, {int(round(img_y))}) [physical ({px}, {py})]"
+            if coop:
+                # Collaborative mode keeps Agent's virtual cursor separate without hijacking human's physical mouse
+                desc = f"Aether 虛擬滑鼠已移至 ({int(round(img_x))}, {int(round(img_y))}) [physical ({px}, {py})]"
+            else:
+                controller.mouse_move(px, py, failsafe=failsafe)
+                desc = f"移動滑鼠至 ({int(round(img_x))}, {int(round(img_y))}) [physical ({px}, {py})]"
         elif act == "click":
-            controller.mouse_click(px, py, button=button, clicks=1, failsafe=failsafe)
+            controller.mouse_click(px, py, button=button, clicks=1, failsafe=failsafe, restore_cursor=coop)
             desc = f"滑鼠 {button} 單擊 ({int(round(img_x))}, {int(round(img_y))}) [physical ({px}, {py})]"
         elif act == "double_click":
-            controller.mouse_click(px, py, button=button, clicks=2, failsafe=failsafe)
+            controller.mouse_click(px, py, button=button, clicks=2, failsafe=failsafe, restore_cursor=coop)
             desc = f"滑鼠 {button} 雙擊 ({int(round(img_x))}, {int(round(img_y))})"
         elif act == "triple_click":
-            controller.mouse_click(px, py, button=button, clicks=3, failsafe=failsafe)
+            controller.mouse_click(px, py, button=button, clicks=3, failsafe=failsafe, restore_cursor=coop)
             desc = f"滑鼠 {button} 三連擊 ({int(round(img_x))}, {int(round(img_y))})"
         elif act == "right_click":
-            controller.mouse_click(px, py, button="right", clicks=1, failsafe=failsafe)
+            controller.mouse_click(px, py, button="right", clicks=1, failsafe=failsafe, restore_cursor=coop)
             desc = f"滑鼠右鍵點擊 ({int(round(img_x))}, {int(round(img_y))})"
         elif act == "middle_click":
-            controller.mouse_click(px, py, button="middle", clicks=1, failsafe=failsafe)
+            controller.mouse_click(px, py, button="middle", clicks=1, failsafe=failsafe, restore_cursor=coop)
             desc = f"滑鼠中鍵點擊 ({int(round(img_x))}, {int(round(img_y))})"
         elif act == "down":
             controller.mouse_down(px, py, button=button, failsafe=failsafe)
@@ -779,10 +816,12 @@ class ComputerToolset:
             px2, py2 = controller.map_to_physical(float(to_x), float(to_y), mapping)
             marker["to_x"] = float(to_x)
             marker["to_y"] = float(to_y)
-            controller.mouse_drag(px, py, px2, py2, button=button, failsafe=failsafe)
+            controller.mouse_drag(px, py, px2, py2, button=button, failsafe=failsafe, restore_cursor=coop)
             desc = f"滑鼠拖曳 ({int(round(img_x))}, {int(round(img_y))}) → ({int(round(float(to_x)))}, {int(round(float(to_y)))})"
         elif act == "scroll":
-            controller.mouse_scroll(px, py, delta_y=int(delta_y or 0), delta_x=int(delta_x or 0), failsafe=failsafe)
+            controller.mouse_scroll(
+                px, py, delta_y=int(delta_y or 0), delta_x=int(delta_x or 0), failsafe=failsafe, restore_cursor=coop
+            )
             desc = f"滑鼠滾動於 ({int(round(img_x))}, {int(round(img_y))}) delta_y={delta_y}, delta_x={delta_x}"
         else:
             return ComputerToolResult(False, f"不支援的 mouse_action: '{action}'")
@@ -792,6 +831,8 @@ class ComputerToolset:
             "kind": "computer",
             "action": act,
             "marker": marker,
+            "agent_cursor_x": agent_cursor_out[0],
+            "agent_cursor_y": agent_cursor_out[1],
         }
         if shot:
             display.update({
@@ -802,6 +843,8 @@ class ComputerToolset:
                 "screen_height": shot["screen_height"],
             })
             shot["marker"] = marker
+            shot["agent_cursor_x"] = agent_cursor_out[0]
+            shot["agent_cursor_y"] = agent_cursor_out[1]
             shot["active_window"] = controller.get_active_window()
         return ComputerToolResult(True, desc, display=display, screenshot=shot)
 
@@ -816,28 +859,50 @@ class ComputerToolset:
     ) -> ComputerToolResult:
         cfg = self._cfg()
         failsafe = bool(cfg.get("corner_failsafe", True))
+        anim = bool(cfg.get("screen_overlay_animation", True))
         act = str(action or "type").strip().lower()
+
+        # If Aether control window currently has focus, restore focus to the last non-Aether target window
+        target_hwnd = self.state.get("last_target_hwnd")
+        if target_hwnd and controller.has_display():
+            try:
+                cur_win = controller.get_active_window()
+                if controller.is_aether_window(cur_win):
+                    controller.focus_window(str(target_hwnd))
+                    time.sleep(0.12)
+            except Exception:
+                pass
 
         if act == "type":
             if text is None:
                 return ComputerToolResult(False, "type 操作需要 text 參數。")
+            shown = str(text) if len(str(text)) <= 24 else str(text)[:24] + "…"
+            if anim:
+                overlay_manager.set_status("正在輸入文字...")
+                overlay_manager.key_badge(f"輸入：{shown}")
             controller.keyboard_type(str(text), failsafe=failsafe)
             desc = f"已輸入 {len(str(text))} 個字元。"
         elif act == "press":
             target_key = key or (keys[0] if isinstance(keys, list) and keys else "")
             if not target_key:
                 return ComputerToolResult(False, "press 操作需要 key 參數。")
+            if anim:
+                overlay_manager.key_badge(str(target_key).upper())
             controller.keyboard_press(str(target_key), failsafe=failsafe)
             desc = f"已按下按鍵: {target_key}"
         elif act == "hotkey":
             combo = keys if isinstance(keys, list) and keys else ([k.strip() for k in str(key or "").split("+") if k.strip()])
             if not combo:
                 return ComputerToolResult(False, "hotkey 操作需要 keys 參數，例如 ['ctrl', 'c']。")
+            if anim:
+                overlay_manager.key_badge(" + ".join(str(k).upper() for k in combo))
             controller.keyboard_hotkey(combo, failsafe=failsafe)
             desc = f"已執行快捷鍵: {' + '.join(combo)}"
         elif act == "key_down":
             if not key:
                 return ComputerToolResult(False, "key_down 需要 key 參數。")
+            if anim:
+                overlay_manager.key_badge(f"按住 {str(key).upper()}")
             controller.keyboard_key_down(str(key), failsafe=failsafe)
             desc = f"按住按鍵: {key}"
         elif act == "key_up":
@@ -871,6 +936,8 @@ class ComputerToolset:
     ) -> ComputerToolResult:
         act = str(action or "list").strip().lower()
         mapping = self._current_mapping()
+        if bool(self._cfg().get("screen_overlay_animation", True)):
+            overlay_manager.set_status(f"視窗管理：{act}")
 
         if act == "list":
             wins = controller.list_windows(mapping=mapping)
@@ -885,6 +952,8 @@ class ComputerToolset:
                     flags.append("MAX")
                 if w.get("minimized"):
                     flags.append("MIN")
+                if controller.is_aether_window(w):
+                    flags.append("AETHER-PROTECTED")
                 flag_s = f" [{','.join(flags)}]" if flags else ""
                 lines.append(
                     f"- id={w.get('id')} | {w.get('process', '')} | \"{w.get('title', '')}\"{flag_s} "
@@ -903,6 +972,8 @@ class ComputerToolset:
 
         if act == "focus":
             w = controller.focus_window(target)
+            if not controller.is_aether_window(w) and w.get("id"):
+                self.state["last_target_hwnd"] = w["id"]
             shot = self._maybe_post_screenshot(None, delay=0.4)
             display = {"kind": "computer", "action": "window_focus"}
             if shot:
@@ -937,6 +1008,8 @@ class ComputerToolset:
         max_elements: int = 60,
         **_kwargs: Any,
     ) -> ComputerToolResult:
+        if bool(self._cfg().get("screen_overlay_animation", True)):
+            overlay_manager.set_status("正在探測視窗 UI 元件...")
         mapping = self._current_mapping()
         res = controller.inspect_ui_elements(
             window_title=window_title,
@@ -967,6 +1040,8 @@ class ComputerToolset:
         **_kwargs: Any,
     ) -> ComputerToolResult:
         act = str(action or "open_app").strip().lower()
+        if bool(self._cfg().get("screen_overlay_animation", True)):
+            overlay_manager.set_status(f"正在開啟：{target}")
         if act == "open_url":
             opened = controller.open_url(target)
             desc = f"已在預設瀏覽器開啟網址：{opened}"
@@ -1011,6 +1086,8 @@ class ComputerToolset:
         cmd_str = (command or "").strip()
         if not cmd_str:
             return ComputerToolResult(False, "command 不能為空。")
+        if bool(self._cfg().get("screen_overlay_animation", True)):
+            overlay_manager.set_status(f"執行指令：{cmd_str[:32]}")
         blocked = _is_catastrophic_shell(cmd_str)
         if blocked:
             return ComputerToolResult(False, f"安全攔截：指令包含高破壞性危險模式 '{blocked}'，已拒絕執行。")

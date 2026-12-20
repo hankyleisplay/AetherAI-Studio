@@ -8,3 +8,5 @@ python-dotenv>=1.0.1
 psutil>=5.9.8
 duckduckgo-search>=6.1.0
 python-multipart>=0.0.9
+mss>=9.0.1
+Pillow>=10.0.0

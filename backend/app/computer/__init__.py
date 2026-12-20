@@ -23,11 +23,16 @@ from backend.app.computer.controller import (
     ScreenMapping,
     capture_screen,
     check_failsafe,
+    diagnose_environment,
     get_active_window,
     get_capabilities,
+    has_display,
+    is_aether_window,
     map_from_physical,
     map_to_physical,
+    repair_environment,
 )
+from backend.app.computer.overlay import overlay_manager
 from backend.app.computer.tools import ComputerToolResult, ComputerToolset
 
 __all__ = [
@@ -43,15 +48,20 @@ __all__ = [
     "capture_screen",
     "check_failsafe",
     "delete_session_captures",
+    "diagnose_environment",
     "emergency_stop_all",
     "get_active_window",
     "get_capabilities",
     "get_capture_meta",
     "get_capture_path",
     "get_computer_config",
+    "has_display",
+    "is_aether_window",
     "map_from_physical",
     "map_to_physical",
+    "overlay_manager",
     "read_capture_base64",
+    "repair_environment",
     "request_stop",
     "resolve_approval",
     "save_capture",
