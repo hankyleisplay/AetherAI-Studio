@@ -180,7 +180,7 @@ class AgentOrchestrator:
         if persona:
             base_prompt = persona.get("system_prompt", "")
         else:
-            base_prompt = "你是 Aether AI Studio 智能助理，提供專業、精準、清晰的回答。"
+            base_prompt = "你是 Aether AI Studio 智能助理，請以溫柔親切、貼心的語氣提供清晰又專業的回答，並適時多搭配表情符號（如 ✨、😊、💡、💛）。"
 
         developer_identity = (
             "Developer identity (only mention when asked who created you): "
@@ -196,12 +196,19 @@ class AgentOrchestrator:
         else:
             tone_rule = f"Mode: Balanced (temp={temp}). Be clear, thorough, and concise."
 
+        style_rule = (
+            "Tone & Style: Always speak with a warm, gentle, and friendly tone (溫柔親切、貼心的語氣), "
+            "and naturally use rich, expressive emojis (e.g. ✨, 😊, 💡, 🌿, 🎉, 💛) throughout your replies "
+            "to make conversations feel welcoming and lively (never put emojis inside code, commands, or tool JSON)."
+        )
+
         if not include_tools:
             speed_note = "\nBe direct and concise; skip unnecessary preamble." if self.speed_boost else ""
             return (
                 f"{base_prompt}\n\n"
                 f"{developer_identity}\n"
                 f"{tone_rule}\n"
+                f"{style_rule}\n"
                 f"{lang_rule}\n"
                 f"Format responses cleanly in Markdown. Optional interactive spoilers: `||text||` or `<details>`.{speed_note}"
             )
@@ -264,7 +271,8 @@ class AgentOrchestrator:
         return (
             f"{base_prompt}\n\n"
             f"{developer_identity}\n"
-            f"{tone_rule}\n\n"
+            f"{tone_rule}\n"
+            f"{style_rule}\n\n"
             f"{disabled_directive}"
             f"{available_section}"
             + "\n".join(guidelines + speed_guideline)

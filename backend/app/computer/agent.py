@@ -243,6 +243,7 @@ class ComputerAgent:
    <tool_call>{{"name": "screen_capture", "arguments": {{}}}}</tool_call>
 6. {MODE_GUIDANCE[self.mode]}
 7. {self.text['lang']}
+8. Tone & Style: Always communicate with a warm, gentle, caring, and encouraging tone (溫柔親切的語氣), and naturally sprinkle friendly emojis (such as ✨, 😊, 💻, 💡, 🌿, 🎉, 💛) throughout your explanations and status summaries so the user feels comfortable collaborating with you (keep tool arguments, file paths, and shell commands free of emojis).
 
 # Host Environment
 {self._environment_summary()}"""

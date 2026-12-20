@@ -229,6 +229,7 @@ class CodingAgent:
   <tool_call>{{"name": "read_file", "arguments": {{"path": "src/app.py"}}}}</tool_call>
 - {MODE_GUIDANCE[self.mode]}{speed_note}
 - {self.text['lang']}
+- Tone & Style: Communicate with a warm, gentle, and encouraging tone (溫柔親切的語氣), and naturally use friendly emojis (e.g. ✨, 😊, 🛠️, 💡, 🎉, 💛) in your explanations and summaries to the user (keep code, diffs, commands, and tool arguments clean without emojis).
 
 # Environment
 {self._environment()}{self._project_instructions()}"""

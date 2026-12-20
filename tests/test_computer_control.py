@@ -697,6 +697,40 @@ class TestCollaborationAndRepair(unittest.IsolatedAsyncioTestCase):
                 self.assertIn("diagnosis", rep)
                 self.assertIn("capabilities", rep)
 
+    def test_system_prompts_include_gentle_tone_and_emojis(self):
+        from backend.app.agent.core import AgentOrchestrator
+        from backend.app.coding.agent import CodingAgent
+
+        cfg = ModelConfig(provider="ollama", model="test-model", api_url="http://127.0.0.1:11434")
+
+        computer_prompt = ComputerAgent(cfg, session_id="prompt_test_cc")._system_prompt()
+        self.assertIn("溫柔親切的語氣", computer_prompt)
+        self.assertIn("emojis", computer_prompt)
+
+        coding_prompt = CodingAgent(cfg, session_id="prompt_test_code")._system_prompt()
+        self.assertIn("溫柔親切的語氣", coding_prompt)
+        self.assertIn("emojis", coding_prompt)
+
+        orchestrator = AgentOrchestrator(cfg, persona_id="assistant", language="zh-TW")
+        no_tools_prompt = orchestrator._get_system_prompt(include_tools=False)
+        with_tools_prompt = orchestrator._get_system_prompt(include_tools=True)
+        for prompt in (no_tools_prompt, with_tools_prompt):
+            self.assertIn("溫柔親切、貼心的語氣", prompt)
+            self.assertIn("emojis", prompt)
+
+        fallback_prompt = AgentOrchestrator(
+            cfg, persona_id="__missing_persona__", language="zh-TW"
+        )._get_system_prompt(include_tools=False)
+        self.assertIn("溫柔親切、貼心的語氣", fallback_prompt)
+        self.assertIn("表情符號", fallback_prompt)
+
+        db._seed_default_personas()
+        for pid in ("assistant", "coder", "researcher", "sysadmin"):
+            persona = db.get_persona(pid)
+            self.assertIsNotNone(persona, f"Missing persona: {pid}")
+            self.assertIn("溫柔、親切", persona["system_prompt"])
+            self.assertIn("表情符號", persona["system_prompt"])
+
 
 if __name__ == "__main__":
     unittest.main()
