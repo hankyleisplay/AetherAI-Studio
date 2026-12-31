@@ -5,7 +5,9 @@
   <a href="README.ja.md">日本語</a>
 </p>
 
-# 💧 Aether AI Studio 4.1
+# 💧 Aether AI Studio
+
+[Latest release and Windows launcher](https://github.com/hankyleisplay/AetherAI-Studio/releases/latest)
 
 > 本機與雲端雙模的自主 AI Agent 工作室，Liquid Glass 毛玻璃介面。
 > 對話、自主寫程式、生成圖片與影片，支援 Ollama／LM Studio 本機模型與 OpenAI、Anthropic、Gemini、DeepSeek、Groq 等雲端模型。
