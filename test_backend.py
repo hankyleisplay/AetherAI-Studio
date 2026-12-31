@@ -1,3 +1,4 @@
+import json
 import os
 
 import sys
@@ -25,6 +26,7 @@ if os.name == "nt":
 
 
 PROJECT_ROOT = Path(__file__).resolve().parent
+EXPECTED_VERSION = json.loads((PROJECT_ROOT / "package.json").read_text(encoding="utf-8"))["version"]
 
 SITE_PACKAGES = PROJECT_ROOT / "backend" / "site-packages"
 
@@ -69,9 +71,9 @@ async def run_tests():
 
             assert res.status_code == 200
 
-            assert "Aether AI Studio 4.3.0 (AetherAgent)" in res.json()["app"]
+            assert f"Aether AI Studio {EXPECTED_VERSION} (AetherAgent)" in res.json()["app"]
 
-            assert res.json()["version"] == "4.3.0"
+            assert res.json()["version"] == EXPECTED_VERSION
 
 
 
@@ -221,9 +223,9 @@ async def run_tests():
 
             sys_prompt = test_orch._get_system_prompt()
 
-            print("3h. System prompt strict prohibition directive check:", "### ⛔ 嚴格禁止與已停用工具清單" in sys_prompt)
+            print("3h. System prompt strict prohibition directive check:", "Do NOT claim you can use disabled tools" in sys_prompt)
 
-            assert "### ⛔ 嚴格禁止與已停用工具清單" in sys_prompt
+            assert "Do NOT claim you can use disabled tools" in sys_prompt
 
             assert "bash_executor" in sys_prompt
 
@@ -247,7 +249,7 @@ async def run_tests():
 
             new_sys_prompt = test_orch._get_system_prompt()
 
-            assert "🎭 互動趣味防雷與劇透/暴雷標籤支援" in new_sys_prompt
+            assert "`||text||` or `<details>`" in new_sys_prompt
 
             print("3j. Interactive spoiler & easter egg guideline verified in system prompt!")
 
@@ -259,9 +261,9 @@ async def run_tests():
 
             precise_prompt = precise_orch._get_system_prompt()
 
-            assert "🎯 認知與推論調優指令：【精確嚴謹模式 (Precise & Rigorous)】" in precise_prompt
+            assert "Mode: Precise & Rigorous (temp=0.2)" in precise_prompt
 
-            assert "零假設" in precise_prompt
+            assert "Be exact, structured, and factual." in precise_prompt
 
 
 
@@ -269,9 +271,9 @@ async def run_tests():
 
             creative_prompt = creative_orch._get_system_prompt()
 
-            assert "🎨 認知與推論調優指令：【發散創意模式 (Creative & Visionary)】" in creative_prompt
+            assert "Mode: Creative (temp=1.1)" in creative_prompt
 
-            assert "打破常規框架" in creative_prompt
+            assert "Explore original perspectives" in creative_prompt
 
 
 
@@ -279,7 +281,7 @@ async def run_tests():
 
             balanced_prompt = balanced_orch._get_system_prompt()
 
-            assert "⚖️ 認知與推論調優指令：【標準平衡模式 (Balanced)】" in balanced_prompt
+            assert "Mode: Balanced (temp=0.7)" in balanced_prompt
 
             print("3k. Dynamic temperature calibration & cognitive directives verified successfully!")
 
@@ -453,7 +455,7 @@ async def run_tests():
 
             assert res.status_code == 200
 
-            assert "Aether AI Studio 4.3.0" in res.text
+            assert f"Aether AI Studio {EXPECTED_VERSION}" in res.text
 
 
 
@@ -694,7 +696,7 @@ async def run_tests():
 
 
 
-    print("\n🎉 所有 Aether AI Studio 4.3.0 (AetherAgent) 後端、前端、22 大工具與 Telegram 橋接測試全部通過！")
+    print(f"\n🎉 所有 Aether AI Studio {EXPECTED_VERSION} (AetherAgent) 後端、前端、22 大工具與 Telegram 橋接測試全部通過！")
 
 
 

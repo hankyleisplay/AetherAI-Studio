@@ -5,7 +5,7 @@
 #  相容一般檔案系統 (ext4, apfs) 與無 Symlink 限制磁區 (exFAT, FAT32, NTFS, Ventoy)
 # ==============================================================================
 
-set -e
+set -eo pipefail
 
 # ANSI Color Codes
 BOLD="\033[1m"
@@ -119,7 +119,7 @@ install_python_dependencies() {
   python3 -m pip install --upgrade --break-system-packages \
     --target "$SITE_PACKAGES" \
     -r "$ROOT_DIR/backend/requirements.txt" \
-    --quiet 2>&1 | grep -v "already satisfied" || true
+    --quiet
 
   log_success "後端相依模組安裝完成！"
   echo ""
@@ -128,14 +128,14 @@ install_python_dependencies() {
 build_frontend() {
   echo -e "${BOLD}▶ 步驟 4/5: 正在建置 Liquid Glass 前端介面...${RESET}"
   
-  if command -v npm &>/dev/null; then
+  if command -v npm &>/dev/null && [ -f "$ROOT_DIR/frontend/package-lock.json" ]; then
     cd "$ROOT_DIR/frontend"
     log_info "安裝前端 NPM 套件依賴..."
     
     if [ "$CAN_SYMLINK" = false ]; then
-      npm install --no-bin-links --silent 2>&1 | tail -n 5 || true
+      npm ci --no-bin-links
     else
-      npm install --silent 2>&1 | tail -n 5 || true
+      npm ci
     fi
 
     log_info "打包前端生產環境產物 (Vite + TypeScript)..."
@@ -143,10 +143,10 @@ build_frontend() {
     cd "$ROOT_DIR"
     log_success "前端 Liquid Glass 介面打包成功 (frontend/dist)！"
   else
-    if [ -d "$ROOT_DIR/frontend/dist" ]; then
+    if [ -f "$ROOT_DIR/frontend/dist/index.html" ]; then
       log_success "發現既有前端編譯產物，將直接沿用託管。"
     else
-      log_error "缺少 Node.js 且無前端編譯產物，請先安裝 node / npm！"
+      log_error "沒有可用的前端編譯產物，請確認 Node.js、npm 與前端鎖定檔。"
       exit 1
     fi
   fi
@@ -154,8 +154,8 @@ build_frontend() {
 }
 
 run_verification() {
-  echo -e "${BOLD}▶ 步驟 5/5: 正在執行全系統整合測試...${RESET}"
-  python3 "$ROOT_DIR/test_backend.py"
+  echo -e "${BOLD}▶ 步驟 5/5: 正在驗證應用程式啟動...${RESET}"
+  python3 "$ROOT_DIR/start.py" --check
   echo ""
 }
 
