@@ -45,7 +45,7 @@ if not (PROJECT_ROOT / "start.py").exists():
             PROJECT_ROOT = c
             break
 
-VERSION = "26.10.19"
+VERSION = "26.10.28"
 
 
 def print_banner():

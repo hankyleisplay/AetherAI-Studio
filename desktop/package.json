@@ -1,6 +1,6 @@
 {
   "name": "@hankyleisplay/aetherai-studio-desktop",
-  "version": "26.10.19",
+  "version": "26.10.28",
   "description": "Aether AI Studio - Native Cross-Platform Desktop Client (Official Release)",
   "main": "main.js",
   "scripts": {
